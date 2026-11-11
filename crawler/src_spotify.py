@@ -88,14 +88,15 @@ def crawl_playlists(session, crawled_ms):
 
 
 # ------------------------------------------------------------------ kworb (streams)
-_ROW = re.compile(r"<tr[^>]*>(.*?)</tr>", re.S)
+_ROW = re.compile(r"<tr\b[^>]*>(.*?)</tr>", re.S | re.I)
 _TD = re.compile(r"<td[^>]*>(.*?)</td>", re.S)
 _ARTIST = re.compile(r'href="\.\./artist/[^"]+">([^<]+)</a>')
 _TRACK = re.compile(r'href="\.\./track/([A-Za-z0-9]+)\.html">([^<]+)</a>')
 
 
 def _int(s):
-    s = re.sub(r"[^\d\-]", "", s or "")
+    s = html.unescape(re.sub(r"<[^>]+>", "", s or ""))
+    s = re.sub(r"[^\d\-]", "", s)
     return int(s) if s not in ("", "-") else None
 
 
@@ -115,7 +116,7 @@ def crawl_kworb_daily(session, crawled_ms, country=os.getenv("KWORB_COUNTRY", "v
         if len(tds) < 7 or not m:
             continue
         rank = _int(tds[0])
-        move = tds[1].strip()
+        move = html.unescape(re.sub(r"<[^>]+>", "", tds[1])).strip()
         prev = rank + int(move) if re.fullmatch(r"[+-]\d+", move) else (rank if move == "=" else None)
         rows.append(dict(rank=rank, prev=prev, track_id=m.group(1), title=html.unescape(m.group(2)),
                          artists=[html.unescape(a) for a in _ARTIST.findall(row)], streams=_int(tds[6]),

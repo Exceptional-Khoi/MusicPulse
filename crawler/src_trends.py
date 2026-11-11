@@ -165,6 +165,7 @@ def crawl_trends(session, crawled_ms):
     groups = [rest[i:i + 4] for i in range(0, len(rest), 4)]
     log.info("Google Trends: %d bài, bài mốc '%s', %d nhóm, %.0f giây/nhóm", len(cands), anchor["query"], len(groups), SLEEP)
     failures = 0
+    anchor_written = False
     for gi, group in enumerate(groups):
         try:
             regions = client.compare_by_region([anchor["query"]] + [c["query"] for c in group])
@@ -176,10 +177,10 @@ def crawl_trends(session, crawled_ms):
                 log.error("dừng sớm sau 2 nhóm lỗi liên tiếp")
                 break
             continue
-        members = ([(anchor, 0, True)] if gi == 0 else []) + [(c, i + 1, False) for i, c in enumerate(group)]
+        members = ([(anchor, 0, True)] if not anchor_written else []) + [(c, i + 1, False) for i, c in enumerate(group)]
         for reg in regions:
             vals, has = reg.get("value") or [], reg.get("hasData") or []
-            if not vals:
+            if len(vals) != len(group) + 1 or (has and len(has) != len(vals)):
                 continue
             for c, idx, is_anchor in members:
                 rec = dict(base, group_id=gi, track_key=c["track_key"], title=c["title"], artists=c.get("artists") or [],
@@ -188,6 +189,8 @@ def crawl_trends(session, crawled_ms):
                            anchor_share=int(vals[0]), anchor_has_data=bool(has[0]) if has else False,
                            is_anchor=is_anchor)
                 yield TOPIC_TRENDS, c["track_key"], rec
+                if is_anchor:
+                    anchor_written = True
         log.info("nhóm %d/%d xong: %s", gi + 1, len(groups), [c["query"] for c in group])
         if gi < len(groups) - 1:
             time.sleep(SLEEP + random.uniform(0, SLEEP / 3))

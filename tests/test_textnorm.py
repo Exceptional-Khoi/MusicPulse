@@ -144,6 +144,15 @@ def test_parse_count():
     assert parse_count(None) == 0
 
 
+def test_unicode_normalization_and_duplicate_artists():
+    import unicodedata
+    title = "Tìm Em"
+    artist = "Bảo Anh"
+    assert clean_title(unicodedata.normalize("NFD", title)) == title
+    assert split_artists([artist, unicodedata.normalize("NFD", artist), None]) == [artist]
+    assert track_key(unicodedata.normalize("NFD", title), [artist]) == track_key(title, [artist])
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

@@ -56,11 +56,11 @@ _ARTIST_SPLIT = re.compile(r"\s*(?:,|&|;|/|×|\+|\bx\b|\bft\.?(?=\s)|\bfeat\.?(?
 
 def clean_title(title):
     """Bỏ phần '(feat. ...)', '(Official MV)', '| Lyrics'... khỏi tên bài."""
-    t = (title or "").strip()
+    t = unicodedata.normalize("NFC", title or "").strip()
     t = _BRACKET_NOISE.sub(" ", t)
     t = _FEAT_TAIL.sub("", t)
     t = _PIPE_TAIL.sub("", t)
-    return re.sub(r"\s+", " ", t).strip() or (title or "").strip()
+    return re.sub(r"\s+", " ", t).strip() or unicodedata.normalize("NFC", title or "").strip()
 
 
 def split_artists(artists):
@@ -71,9 +71,9 @@ def split_artists(artists):
         out = []
         for a in artists:
             out.extend(split_artists(a))
-        return out
-    parts = _ARTIST_SPLIT.split(str(artists).replace("\xa0", " "))
-    return [p.strip() for p in parts if p and p.strip()]
+        return list(dict.fromkeys(out))
+    parts = _ARTIST_SPLIT.split(unicodedata.normalize("NFC", str(artists)).replace("\xa0", " "))
+    return list(dict.fromkeys(p.strip() for p in parts if p and p.strip()))
 
 
 _VIDEO_NOISE = re.compile(r"\b(official|music video|mv|m/v|lyric|lyrics|audio|visuali[sz]ed?r?|album|track no|chapter|"

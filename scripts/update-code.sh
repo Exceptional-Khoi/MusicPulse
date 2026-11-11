@@ -9,7 +9,7 @@ NS=music
 SHARED=(--from-file=shared/provinces.py --from-file=shared/textnorm.py)
 cm() {
   local name=$1; shift
-  kubectl -n "$NS" create configmap "$name" "$@" --dry-run=client -o yaml | kubectl apply -f -
+  kubectl -n "$NS" create configmap "$name" "$@" --dry-run=client -o yaml | kubectl apply --server-side --force-conflicts -f -
 }
 cm crawler-code --from-file=crawler/ "${SHARED[@]}"
 cm spark-code --from-file=spark/ "${SHARED[@]}"

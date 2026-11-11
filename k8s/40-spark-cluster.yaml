@@ -76,6 +76,7 @@ spec:
     metadata:
       labels: { app: spark-worker }
     spec:
+      enableServiceLinks: false
       affinity:
         podAntiAffinity:
           preferredDuringSchedulingIgnoredDuringExecution:

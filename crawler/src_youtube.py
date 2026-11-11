@@ -356,6 +356,7 @@ def crawl_comments(session, crawled_ms, shard_index=0, shard_count=1, since_hour
     log.info("comments: shard %d/%d -> %d/%d videos, mode=%s, since=%s", shard_index, shard_count, len(mine),
              len(cands), "api" if key else "scrape", iso(since_ms) if since_ms else "all")
 
+    emitted, visited = set(), set()
     for vid, tr in mine:
         if not vid:
             try:
@@ -364,6 +365,9 @@ def crawl_comments(session, crawled_ms, shard_index=0, shard_count=1, since_hour
                 log.warning("search %s failed: %s", tr["track_key"], e)
             if not vid:
                 continue
+        if vid in visited:
+            continue
+        visited.add(vid)
         n = 0
         if key:
             sources = [("recent", lambda: _api_comments(session, key, vid, recent_n, since_ms))]
@@ -376,8 +380,9 @@ def crawl_comments(session, crawled_ms, shard_index=0, shard_count=1, since_hour
                 got = 0
                 try:
                     for c in make():
-                        if not c["comment_id"] or not c["text"].strip():
+                        if not c["comment_id"] or not c["text"].strip() or c["comment_id"] in emitted:
                             continue
+                        emitted.add(c["comment_id"])
                         rec = {"record_type": "comment", "source": "youtube", "video_id": vid, "crawled_ms": crawled_ms,
                                "track_key": tr["track_key"], "title": tr["title"], "artists": tr["artists"],
                                "comment_sort": label, **c}
