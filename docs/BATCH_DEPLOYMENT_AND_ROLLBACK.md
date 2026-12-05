@@ -1,0 +1,36 @@
+﻿# Triển khai và khôi phục Batch Analytics
+
+Môi trường kiểm chứng là cụm `music`, zone `asia-southeast1-b`, project `api-youtube-271308`. Cần xác minh Kubernetes context trước mỗi lần thao tác và chọn namespace có Spark, HDFS và Elasticsearch tương ứng.
+
+1. Đóng gói `spark/batch_insights.py`, `spark/jobs_common.py`, `spark/submit.sh`, `shared/batch_insight_views.py` và `serving/insights.py` vào ConfigMap Spark theo phiên bản. Đóng gói code FastAPI và các dependency Python vào ConfigMap API theo phiên bản. Manifest có cấu hình CPU, RAM, timeout, `concurrencyPolicy: Forbid` và TTL cho Job đã kết thúc.
+2. Tạo `batch-insights` từ `k8s/43-batch-insights.yaml`, đối chiếu tên ConfigMap và giữ `suspend: true` trong giai đoạn kiểm thử. Dùng một Job độc lập từ CronJob. Dòng log `BATCH INSIGHTS DONE` báo phiên bản, đường dẫn Parquet, số document và trạng thái kích hoạt.
+3. Kiểm tra alias qua Elasticsearch `GET /_alias/music-insights-batch-active` và manifest của index đích. Chuyển `INSIGHT_BACKEND=materialized` sau khi so sánh thử API. Kiểm tra `/api/health` và `data.version` trên ba endpoint `/api/insights/{lifecycle,countries,playlists}`.
+4. Khôi phục API nhanh bằng Deployment revision trước đó, với ConfigMap phiên bản tương ứng, hoặc chuyển mode trở về `elasticsearch` trên bản code hiện tại. Khi muốn dùng lại một thế hệ Batch cũ, kiểm tra schema và manifest của index trước rồi cập nhật alias nguyên tử bằng một yêu cầu Elasticsearch. Chỉ một index được làm đích active.
+5. Trước khi bật lịch thường xuyên, đặt chính sách dung lượng và giữ phiên bản cho cả Parquet lẫn Elasticsearch. Giữ ít nhất một thế hệ đã xác minh để rollback. Kiểm tra nhịp làm mới với tốc độ ingest và báo tuổi của dữ liệu dựa trên `published_at`.
+
+Các tài nguyên đã kiểm chứng và trạng thái cập nhật dashboard thực tế nằm trong báo cáo xác minh. Dữ liệu lịch sử tải cục bộ nằm ngoài Job công bố dashboard.
+
+### Vận hành bản đã đóng gói theo phiên bản
+
+Dashboard của đợt thử này dùng ConfigMap API theo phiên bản để revision trước có thể khôi phục độc lập. Khi phát hành bản tiếp theo, đối chiếu volume `code` trong Deployment và thay bằng ConfigMap phiên bản mới của lần phát hành. Chạy script cập nhật ConfigMap tên mặc định sẽ cập nhật các manifest mặc định và có thể chưa cập nhật code của Deployment đang trỏ vào tên phiên bản. Spark Analytics có ConfigMap riêng, sử dụng trong CronJob mới.
+
+## Backfill lịch sử và phạm vi thị trường
+
+Danh sách mặc định và biến môi trường `COUNTRY_MARKETS` được dùng chung bởi crawler và backfill. Pilot chỉ xuất dữ liệu VN. Manifest luôn kiểm kê toàn bộ thị trường được cấu hình, và phân biệt thị trường có kỳ đã xác minh với thị trường có file xuất cục bộ. Giai đoạn mở rộng dùng `--market-offset` và `--market-limit` để chia nhỏ lượt, sau khi Spark xác minh chuỗi pilot. Các tệp và manifest cũ có thể được nhập bằng `--archive` để tránh crawl lại. Giữ giá trị `crawled_ms` khi xuất lại.
+
+```bash
+python scripts/backfill-dashboard-history.py --stage pilot --hdfs-export <inventory.json> --archive <archive> --output out/direction1
+python scripts/validate-backfill-spark.py out/direction1/manifest.json --output out/direction1/spark-validation.json
+python scripts/publish-dashboard-backfill.py out/direction1/manifest.json --country VN
+```
+
+Lệnh publish mặc định kiểm tra file và mô phỏng. Chế độ gửi cần thêm `--execute`, `--ledger <file.sqlite>` và `KAFKA_BOOTSTRAP` đúng phạm vi. Producer gửi theo stable key vào `music.country-charts` và lưu partition/offset. Capture đã nằm trong HDFS được bỏ qua. Nếu kết quả gửi chưa xác định, ledger giữ bản ghi pending để người vận hành đối chiếu Kafka trước khi tiếp tục.
+
+## Retention của các phiên bản Batch
+
+- Các thao tác publish, rollback và cleanup cùng giữ khóa HDFS trên thư mục alias. Khi một driver bị dừng đột ngột giữa chừng, khóa có thể còn lại. Kiểm tra CronJob, Job, tiến trình Spark và alias trước khi xử lý khóa theo quy trình vận hành.
+- `--retention dry-run` ghi danh sách và dung lượng, cùng các index đủ điều kiện dọn. `--retention-only --retention dry-run` chỉ lập danh sách. Tùy chọn này sử dụng khóa ngắn và không tạo generation mới.
+- Chỉ chế độ `apply` dọn các generation đã commit Parquet, từng publish và đã rời alias tối thiểu 24 giờ. Alias đang phục vụ, phiên bản trước có thể rollback, các phiên bản gần nhất, các index có alias khác và các index trong `--protect-index` được giữ lại. Generation dang dở hoặc chưa có bằng chứng publish được ghi nhận riêng và cần đối chiếu thủ công.
+- Dừng publish nếu dung lượng trống thấp hoặc số lượng/dung lượng version đạt giới hạn. Mức mặc định là 24 generation hoặc 2 GiB dữ liệu view đã lưu, và tối thiểu 256 MiB còn trống mỗi hệ lưu trữ. HDFS tính dung lượng đã nhân bản, Elasticsearch tính cả bản sao.
+- Để rollback view, sử dụng job `batch_insights.py --rollback-to <index>` với cùng alias và HDFS root. Rollback chỉ nhận generation đã xác minh. Các thao tác đổi alias cần dùng cùng cơ chế khóa để giữ bất biến.
+- Khi triển khai CronJob với ConfigMap phiên bản riêng, phải có `batch_retention.py` cùng các module Spark. Giữ chế độ dry-run và suspend cho tới khi có bằng chứng chạy thực tế, rollback và đủ dung lượng. `--retention apply` chỉ dùng khi policy đã được duyệt trên môi trường tương ứng.

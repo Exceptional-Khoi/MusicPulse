@@ -6,6 +6,11 @@ set -euo pipefail
 APP_FILE=$1
 APP_NAME=$2
 CORES=${3:-2}
+shift $(( $# < 3 ? $# : 3 ))
+PY_FILES=/opt/app/provinces.py,/opt/app/textnorm.py,/opt/app/jobs_common.py
+if [[ "$APP_FILE" == batch_insights.py ]]; then
+  PY_FILES+=,/opt/app/batch_insight_views.py,/opt/app/insights.py
+fi
 export HOME=/tmp PYSPARK_PYTHON=python3
 exec /opt/spark/bin/spark-submit \
   --master "$SPARK_MASTER" --deploy-mode client --name "$APP_NAME" \
@@ -19,5 +24,5 @@ exec /opt/spark/bin/spark-submit \
   --conf spark.hadoop.dfs.replication="${HDFS_REPLICATION:-2}" \
   --conf spark.sql.streaming.minBatchesToRetain=20 \
   --conf spark.executorEnv.TZ_NAME="${TZ_NAME:-Asia/Ho_Chi_Minh}" \
-  --py-files /opt/app/provinces.py,/opt/app/textnorm.py,/opt/app/jobs_common.py \
-  "/opt/app/$APP_FILE"
+  --py-files "$PY_FILES" \
+  "/opt/app/$APP_FILE" "$@"
