@@ -20,7 +20,7 @@ Xây dựng luồng dữ liệu âm nhạc thật qua Kafka → Spark → HDFS/E
 - Dashboard: chỉ `serving/static/insights.*` và `world.json`.
 - Triển khai: manifest `k8s/`, script `scripts/deploy.sh`, `update-code.sh`.
 
-Các tín hiệu theo tỉnh, simulator và recommendation vẫn là backend/luồng thử nghiệm, không có màn hình riêng trong dashboard hiện tại. Bộ `crawlers/`, `pipeline/`, `local/`, `run_all.py` phục vụ xử lý offline và kiểm thử, không phải entrypoint GKE.
+Các tín hiệu theo tỉnh, simulator và recommendation vẫn là backend/luồng thử nghiệm, không có màn hình riêng trong dashboard hiện tại. Bộ `offline/` phục vụ pipeline cũ, dữ liệu mẫu và kiểm thử cục bộ; không phải entrypoint GKE. `research/` chứa các survey/parser thăm dò nguồn, không chạy trong CronJob production.
 
 ## Yêu cầu vận hành
 

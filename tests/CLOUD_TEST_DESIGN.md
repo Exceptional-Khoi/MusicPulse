@@ -8,7 +8,7 @@ Profile test dùng ba Kafka KRaft broker (RF3/minISR2), HDFS NameNode và hai Da
 
 `crawler/src_apple.py` gọi HTTP fixture nội bộ có schema Apple (chỉ URL nguồn đổi trong process test), producer thật → Kafka thật → `ingest_raw` ghi HDFS và `insight_raw` ghi ES raw → `/api/insights/*`. Bình luận → HDFS và typed `music-comments` → selector/report API; owned stack không có model key nên report phải 503, không phát sinh phí model. Events dùng cho `rt_plays` và HDFS backend, không vào insight raw và không còn `/api/listen`. CE-013 chạy batch thật từ HDFS và kiểm chứng REST search riêng.
 
-Recommendation vẫn có query/backend legacy, dashboard hiện hành là bốn insight. Crawler `crawler/` là runtime của deployment; `crawlers/` là các công cụ khác/legacy, không giả định cùng pipeline. Batch cũ và deployment hiện hữu phải được đánh giá theo source đang mount, không gán lỗi trực tiếp cho `dev` khi source khác.
+Recommendation vẫn có query/backend legacy, dashboard hiện hành là bốn insight. Crawler `crawler/` là runtime của deployment; `offline/` là pipeline riêng với schema khác, không giả định cùng luồng. Batch cũ và deployment hiện hữu phải được đánh giá theo source đang mount, không gán lỗi trực tiếp cho `dev` khi source khác.
 
 ## Oracle và adversarial scenarios
 

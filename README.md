@@ -38,21 +38,20 @@ Mở http://127.0.0.1:8000. Archive/dữ liệu crawl không được commit nê
 ## Cấu trúc
 
 ```text
-crawler/       Crawler hiện hành và simulator → Kafka
+crawler/       Crawler production và simulator → Kafka
 spark/         Ingest/streaming, batch views và similarity
 serving/       FastAPI, phân tích, báo cáo bình luận và dashboard
 shared/        Chuẩn hóa văn bản, metadata địa phương dùng bởi backend
-schemas/       Schema tham khảo; schema Spark thực thi ở spark/jobs_common.py
 k8s/           Manifest, profile full, checkpoint service và CronJobs
 scripts/       Deploy, update code, bootstrap và cloud test runner
 tests/         Unit/property/API/security/deployment và cloud tests opt-in
 docs/          Tài liệu hiện hành; tài liệu ý tưởng/dữ liệu mẫu có nhãn rõ
-crawlers/      Bộ thu thập offline, được pipeline/test dùng
-pipeline/      Chuẩn hóa/entity resolution và phân tích offline
-local/         Công cụ chạy/nhập dữ liệu cục bộ
+offline/       Crawler, pipeline, dữ liệu mẫu, schema và công cụ chạy local
+research/      Khảo sát nguồn, parser thử nghiệm và evidence lịch sử
+report/        Nguồn LaTeX và hình của báo cáo môn học
 ```
 
-Không dùng `run_all.py`/`local/` như cách mở dashboard GKE; đây là công cụ offline. Không đưa `.env`, kubeconfig, snapshot cluster, backup hoặc ZIP bàn giao vào Git.
+Production và offline là hai luồng tách biệt: chỉ `crawler/`, `spark/`, `serving/` được deploy lên GKE. `offline/` dùng schema khác và không phải cách mở dashboard. Các survey trong `research/` không được đóng vào ConfigMap runtime. Không đưa `.env`, kubeconfig, snapshot cluster, backup hoặc ZIP bàn giao vào Git.
 
 ## Kiểm thử
 

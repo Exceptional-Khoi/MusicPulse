@@ -23,3 +23,4 @@ tmp/gke-deploy/gke_gcloud_auth_plugin_cache
 /local-backup-*/
 /docs/*.zip
 /docs/*.pdf
+.github

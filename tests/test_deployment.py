@@ -15,6 +15,23 @@ def test_manifests_parse_and_configmap_files_fit():
         assert sum(p.stat().st_size for p in (ROOT / folder).iterdir() if p.is_file()) < 900000
 
 
+def test_crawler_configmap_contains_runtime_code_not_source_surveys():
+    script = (ROOT / 'scripts/update-code.sh').read_text(encoding='utf-8')
+    runtime_files = {
+        'common.py',
+        'requirements.txt',
+        'run_crawler.py',
+        'simulator.py',
+        *(path.name for path in (ROOT / 'crawler').glob('src_*.py')),
+    }
+
+    assert 'cm crawler-code --from-file=crawler/' not in script
+    for filename in runtime_files:
+        assert f'--from-file=crawler/{filename}' in script
+    for path in (ROOT / 'research' / 'source-surveys').glob('survey_*'):
+        assert f'--from-file=crawler/{path.name}' not in script
+
+
 def test_cloud_uses_pipeline_and_country_job():
     docs=list(yaml.safe_load_all((ROOT/'k8s/60-serving.yaml').read_text(encoding='utf-8')))
     deployment=next(d for d in docs if d['kind']=='Deployment')

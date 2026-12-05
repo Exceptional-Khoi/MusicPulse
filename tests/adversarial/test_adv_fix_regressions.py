@@ -95,7 +95,7 @@ def test_missing_view_bootstrap(source_root,spark_error):
 
 @case('FX12','Synthetic fallback data cannot enter legacy entity resolution',technique='filesystem/provenance regression',expected='No canonical tracks from synthetic samples')
 def test_synthetic_excluded_from_resolution(source_root,tmp_path,monkeypatch):
-    module=load_file(source_root/'pipeline/entity_resolution.py','qa_synthetic_entities')
+    module=load_file(source_root/'offline/pipeline/entity_resolution.py','qa_synthetic_entities')
     monkeypatch.setattr(module,'OUT',tmp_path)
     row={'track_title':'Song','artist':'Artist','track_key':'apple:x','synthetic':True}
     (tmp_path/'apple_music_chart_vn.jsonl').write_text(json.dumps(row)+'\n',encoding='utf-8')
@@ -122,7 +122,7 @@ def test_invalid_extra_row_not_promoted(model):
 
 @case('FX16','Legacy representative freshness compares instants across timezones',technique='entity/timezone regression',expected='Later UTC timestamp wins before rank tie-break')
 def test_legacy_freshness_timezones(source_root,tmp_path,monkeypatch):
-    module=load_file(source_root/'pipeline/entity_resolution.py','qa_entity_freshness')
+    module=load_file(source_root/'offline/pipeline/entity_resolution.py','qa_entity_freshness')
     monkeypatch.setattr(module,'OUT',tmp_path)
     rows=[{'track_title':'Song','artist':'Artist','track_key':'spotify_chart:one','event_time':'2026-10-02T00:30:00+07:00','metrics':{'rank':2}},
           {'track_title':'Song','artist':'Artist','track_key':'spotify_chart:two','event_time':'2026-10-01T18:00:00Z','metrics':{'rank':3}}]

@@ -35,25 +35,25 @@ def test_artist_identity():
 
 @case('F05','Legacy artist separator x must be a word, not part of a name',technique='entity-resolution/adversarial',expected='Alex and Alexa remain different',risk='Artist names truncated to identical prefix')
 def test_legacy_artist_separator(source_root):
-    m=load_file(source_root/'pipeline/entity_resolution.py','qa_entity_separator')
+    m=load_file(source_root/'offline/pipeline/entity_resolution.py','qa_entity_separator')
     assert m.make_entity_key('Song','Alex')!=m.make_entity_key('Song','Alexa')
 
 
 @case('F06','Legacy normalization must handle Vietnamese D-stroke aliases',technique='metamorphic',expected='Đen and Den normalize equally')
 def test_legacy_d_stroke(source_root):
-    m=load_file(source_root/'pipeline/entity_resolution.py','qa_entity_dstroke')
+    m=load_file(source_root/'offline/pipeline/entity_resolution.py','qa_entity_dstroke')
     assert m.make_entity_key('Song','Đen')==m.make_entity_key('Song','Den')
 
 
 @case('F07','Legacy resolution cannot erase remix/live version boundaries',technique='entity-resolution/adversarial',expected='Different keys for original and remix',risk='All parenthesized content discarded')
 def test_legacy_version_collision(source_root):
-    m=load_file(source_root/'pipeline/entity_resolution.py','qa_entity_version')
+    m=load_file(source_root/'offline/pipeline/entity_resolution.py','qa_entity_version')
     assert m.make_entity_key('Song','Artist')!=m.make_entity_key('Song (Remix)','Artist')
 
 
 @case('F08','Local resolution is deterministic and preserves multiple sources',technique='filesystem/metamorphic',expected='Same canonical IDs under input permutation')
 def test_resolution_order(source_root,tmp_path,monkeypatch):
-    m=load_file(source_root/'pipeline/entity_resolution.py','qa_entity_order')
+    m=load_file(source_root/'offline/pipeline/entity_resolution.py','qa_entity_order')
     monkeypatch.setattr(m,'OUT',tmp_path)
     records=[{'track_title':'Song','artist':'Artist','track_key':'spotify_chart:one','metrics':{'rank':2}},
              {'track_title':'Song','artist':'Artist','track_key':'spotify_chart:two','metrics':{'rank':1}}]

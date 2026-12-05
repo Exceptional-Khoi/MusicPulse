@@ -201,8 +201,8 @@ def test_jsonl_path_traversal(tmp_path):
 def test_legacy_fallback_provenance(source_root,monkeypatch,tmp_path):
     import argparse,os,requests
     import datetime,hashlib
-    legacy=load_file(source_root/'crawlers/common.py','qa_legacy_common')
-    target=source_root/'crawlers/apple_music_charts.py';captured=[]
+    legacy=load_file(source_root/'offline/crawlers/common.py','qa_legacy_common')
+    target=source_root/'offline/crawlers/apple_music_charts.py';captured=[]
     base={'base_record':legacy.base_record}
     fallback=isolated_function(target,'get_fallback_sample',base)
     ns={'argparse':argparse,'os':os,'requests':requests,'load_dotenv':lambda:None,
@@ -212,3 +212,17 @@ def test_legacy_fallback_provenance(source_root,monkeypatch,tmp_path):
     monkeypatch.setattr('sys.argv',['apple','--storefront','vn'])
     isolated_function(target,'main',ns)()
     assert not captured or all(r.get('synthetic') or r.get('provenance')=='synthetic' for r in captured)
+
+
+@case('E14','Legacy Zing crawler requires credentials from environment',technique='configuration regression',
+      expected='Live request refuses to start when either Zing credential is missing')
+def test_legacy_zing_credentials_required(source_root,monkeypatch):
+    import sys
+
+    monkeypatch.delenv('ZING_API_KEY',raising=False)
+    monkeypatch.delenv('ZING_SECRET_KEY',raising=False)
+    common=load_file(source_root/'offline/crawlers/common.py','qa_zing_credentials_common')
+    monkeypatch.setitem(sys.modules,'common',common)
+    zing=load_file(source_root/'offline/crawlers/zing_chart_unofficial.py','qa_zing_credentials')
+    with pytest.raises(RuntimeError,match='ZING_API_KEY and ZING_SECRET_KEY'):
+        zing.fetch_live_zing_charts()

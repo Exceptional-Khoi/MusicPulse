@@ -14,7 +14,7 @@ import time
 
 ROOT = Path(__file__).resolve().parents[2]
 ART = ROOT / 'qa_artifacts'
-PRODUCTION = ('crawler/','crawlers/','serving/','spark/','shared/','pipeline/','local/','scripts/','k8s/','schemas/')
+SOURCE_AREAS = ('crawler/','serving/','spark/','shared/','offline/','research/','scripts/','k8s/')
 
 
 def git(*args):
@@ -40,13 +40,13 @@ def save(name, value):
 
 def source_hashes():
     return {f:hashlib.sha256((ROOT/f).read_bytes()).hexdigest() for f in git('ls-files').splitlines()
-            if f.startswith(PRODUCTION) and '__pycache__' not in f}
+            if f.startswith(SOURCE_AREAS) and '__pycache__' not in f}
 
 
 def inventory():
     items = []
     for path in git('ls-files').splitlines():
-        if not path.startswith(PRODUCTION):
+        if not path.startswith(SOURCE_AREAS):
             continue
         file = ROOT/path
         if file.suffix not in ('.py','.js','.html','.css','.yaml','.sh','.ps1','.json','.txt'):

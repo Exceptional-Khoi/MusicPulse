@@ -106,10 +106,11 @@ def test_ci_schema_validation(source_root):
     assert 'pytest tests' in workflow and 'compileall' in workflow and 'bash -n' in workflow
 
 
-@case('I08','Production Python files compile without executing import side effects',technique='AST/compile',expected='No SyntaxError across all Python modules')
+@case('I08','Repository Python files compile without executing import side effects',technique='AST/compile',expected='No SyntaxError across all Python modules')
 def test_python_compile(source_root):
-    for folder in ['serving','crawler','crawlers','pipeline','spark','shared']:
-        for path in (source_root/folder).glob('*.py'):compile(path.read_text(encoding='utf-8'),str(path),'exec')
+    for folder in ['serving','crawler','offline','spark','shared','research']:
+        for path in (source_root/folder).rglob('*.py'):
+            compile(path.read_text(encoding='utf-8'),str(path),'exec')
 
 
 @case('I09','Manifests satisfy Kubernetes OpenAPI JSON schema',technique='offline schema validation',expected='All manifests validate strictly against 1.31',environment='kubernetes-validate; no live API')
