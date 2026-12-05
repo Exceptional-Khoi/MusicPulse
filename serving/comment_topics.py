@@ -68,6 +68,14 @@ def setting(name, default=''):
     return default
 
 
+def ai_base_url():
+    return setting('OPENAI_BASE_URL', 'https://api.openai.com/v1').rstrip('/')
+
+
+def disable_thinking():
+    return setting('COMMENT_DISABLE_THINKING').strip().lower() in ('1', 'true', 'yes')
+
+
 def bounds(as_of, days):
     end = datetime.combine(as_of or datetime.now(timezone.utc).date(), time.min, timezone.utc) + timedelta(days=1)
     return int((end-timedelta(days=days)).timestamp()*1000), int(end.timestamp()*1000)
@@ -170,11 +178,13 @@ async def classify(client, model, batch, previous):
                    json.dumps({'track_context':_song_context.get(), 'previous_labels':previous,'comments':batch},ensure_ascii=False)}],
                'response_format':{'type':'json_schema','json_schema':{'name':'groups','strict':True,
                                   'schema':Groups.model_json_schema()}}}
-    response = await client.post('https://api.openai.com/v1/chat/completions', json=payload)
+    if disable_thinking():
+        payload['chat_template_kwargs'] = {'enable_thinking': False}
+    response = await client.post(ai_base_url() + '/chat/completions', json=payload)
     if response.status_code in (401,403):
-        raise HTTPException(503,'Khóa OpenAI chưa được chấp nhận. Hãy kiểm tra cấu hình máy chủ.')
+        raise HTTPException(503,'Khóa dịch vụ AI chưa được chấp nhận. Hãy kiểm tra cấu hình máy chủ.')
     if response.status_code == 429:
-        raise HTTPException(429,'OpenAI đã đạt giới hạn sử dụng. Vui lòng kiểm tra hạn mức rồi thử lại.')
+        raise HTTPException(429,'Dịch vụ AI đã đạt giới hạn sử dụng. Vui lòng kiểm tra hạn mức rồi thử lại.')
     response.raise_for_status()
     choice = response.json()['choices'][0]
     if choice['finish_reason'] != 'stop' or not choice['message'].get('content'):
@@ -206,7 +216,7 @@ async def build_report(rows, scope):
     sample = [{'id':i,'text':r['text'].strip()[:1600]} for i,r in enumerate(rows)]
     context = {'track_key':scope.get('track'), 'title':rows[0].get('title') or scope.get('track'),
                'artists':rows[0].get('artists') or []}
-    digest = hashlib.sha256(json.dumps([VERSION,model,scope,context,sample,[r['comment_id'] for r in rows]],
+    digest = hashlib.sha256(json.dumps([VERSION,ai_base_url(),model,disable_thinking(),scope,context,sample,[r['comment_id'] for r in rows]],
                                        ensure_ascii=False).encode()).hexdigest()
     db_path = Path(os.getenv('COMMENT_REPORT_DB', str(ROOT/'out/comment-reports.sqlite')))
     db_path.parent.mkdir(parents=True, exist_ok=True)
@@ -217,7 +227,7 @@ async def build_report(rows, scope):
         return json.loads(cached[0])
     key = setting('OPENAI_API_KEY')
     if not key:
-        raise HTTPException(503,'Chưa thiết lập khóa OpenAI trên máy chủ.')
+        raise HTTPException(503,'Chưa thiết lập khóa dịch vụ AI trên máy chủ.')
     topics, variants, labels = {}, defaultdict(dict), {}
     async with httpx.AsyncClient(headers={'Authorization':'Bearer '+key}, timeout=60) as client:
         for offset in range(0,len(sample),20):

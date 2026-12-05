@@ -37,9 +37,15 @@ spec:
             - name: OPENAI_MODEL
               valueFrom:
                 secretKeyRef: { name: music-secrets, key: OPENAI_MODEL, optional: true }
+            - name: OPENAI_BASE_URL
+              valueFrom:
+                secretKeyRef: { name: music-secrets, key: OPENAI_BASE_URL, optional: true }
             - name: COMMENT_DAILY_LIMIT
               valueFrom:
                 secretKeyRef: { name: music-secrets, key: COMMENT_DAILY_LIMIT, optional: true }
+            - name: COMMENT_DISABLE_THINKING
+              valueFrom:
+                secretKeyRef: { name: music-secrets, key: COMMENT_DISABLE_THINKING, optional: true }
             - { name: INSIGHT_BACKEND, value: elasticsearch }
             - { name: STATIC_DIR, value: /static }
             - { name: COMMENT_REPORT_DB, value: /var/lib/music-reports/reports.sqlite }
