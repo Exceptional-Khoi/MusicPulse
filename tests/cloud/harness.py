@@ -376,20 +376,22 @@ class Harness:
 
     def es_fault(self,mode):
         self.guard(force=True)
-        if mode not in ('','unavailable','latency'):raise SafetyError('Unknown bounded fault')
+        if mode not in ('','unavailable','latency','batch-writes'):raise SafetyError('Unknown bounded fault')
         code='from pathlib import Path; p=Path("/tmp/qa-es-fault"); p.write_text('+repr(mode)+')'
         self.exec('es-gate',['python','-c',code])
         self.trace('es_fault','INJECTED' if mode else 'RESTORED',{'mode':mode})
 
-    def batch(self,name='batch_views.py',timeout=600):
+    def batch(self,name='batch_views.py',timeout=600,expect_failure=False):
         self.guard(force=True)
-        if name not in ('batch_views.py','batch_similarity.py'):raise SafetyError('Unknown test batch entrypoint')
+        if name not in ('batch_views.py','batch_similarity.py','batch_insights.py'):raise SafetyError('Unknown test batch entrypoint')
         job_name='qa-'+name.split('.')[0].replace('_','-')+'-'+str(int(time.time()))
         pod=resources(self.scope,self.source)
         driver=next(r for r in pod if r['kind']=='Deployment' and r['metadata']['name']=='speed-layer')
         template=driver['spec']['template'];template['metadata']['labels']['app']=job_name
         spec=template['spec'];spec['restartPolicy']='Never';c=spec['containers'][0]
-        c['name']='batch';c['args']=['exec bash /opt/app/submit.sh '+name+' qa-batch 1'];c.pop('readinessProbe',None)
+        c['name']='batch';cmd='exec bash /opt/app/submit.sh '+name+' qa-batch 1'
+        if name=='batch_insights.py':cmd+=' --publish --partitions 2'
+        c['args']=[cmd];c.pop('readinessProbe',None)
         obj={'apiVersion':'batch/v1','kind':'Job','metadata':{'name':job_name,'namespace':self.namespace,'labels':{LABEL:self.run_id}},
              'spec':{'backoffLimit':0,'activeDeadlineSeconds':timeout,'template':template}}
         self.create(obj)
@@ -400,8 +402,10 @@ class Harness:
         finally:
             try:self.save('batch/'+job_name+'.log',{'log':self.kube('logs','-n',self.namespace,'job/'+job_name,'--tail=250',timeout=30)})
             except Exception as exc:self.trace('batch_logs','INCONCLUSIVE',{'error':sanitize(exc)})
-        self.trace('batch_job','PASS' if job['status'].get('succeeded') else 'FAIL',{'name':job_name,'status':job['status']})
-        assert job['status'].get('succeeded')==1,'Real production batch job failed: '+job_name
+        matched = bool(job['status'].get('failed')) if expect_failure else job['status'].get('succeeded') == 1
+        self.trace('batch_job','PASS' if matched else 'FAIL',{'name':job_name,'status':job['status'],
+                                                            'expected_failure':expect_failure})
+        assert matched, 'Real batch job outcome differs from expectation: '+job_name
         return job_name
 
     def capture(self,tag):

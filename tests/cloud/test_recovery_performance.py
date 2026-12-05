@@ -76,3 +76,63 @@ def test_dependency_latency(stack,dataset):
         assert result['status']==200
     finally:
         stack.es_fault('')
+
+def _percentile(values, quantile):
+    samples = sorted(values)
+    return samples[math.ceil(quantile * len(samples)) - 1]
+
+
+@case('D1-PERF-001', 'Three bounded producer rates reconciled with Kafka, Spark and HDFS', 285,
+      kind='performance', timeout=900)
+def test_bounded_ingestion_and_api_latency(stack, dataset):
+    all_results = []
+    for rate in (5, 10, 20):
+        rows = [dataset.event(f'r{rate}-{number}') for number in range(60)]
+        messages = dataset.messages(rows, 'music.events')
+        started = time.monotonic()
+        acks = stack.rpc('publish', {'messages': messages, 'rate': rate}, timeout=80)
+        duration = time.monotonic() - started
+        assert len(acks) == len(rows)
+        positions = {(a['topic'], a['partition'], a['offset']) for a in acks}
+        observed = stack.rpc('observe', {'positions': acks}, timeout=90)
+        assert {(a['topic'], a['partition'], a['offset']) for a in observed} == positions
+        after_send = stack.rpc('checkpoints')
+        committed = {}
+        for line in after_send.get('ingest', {}).get('offset_log', []):
+            if isinstance(line, dict):
+                committed.update(line.get('music.events', {}))
+        ending = stack.rpc('end_offsets')['music.events']
+        lag = (sum(max(0, offset - committed.get(partition, 0)) for partition, offset in ending.items())
+               if committed else None)
+        proof = stack.await_records(acks, timeout=130)
+        durable_at = time.monotonic()
+        stored = [row for row in proof['hdfs']['rows']
+                  if (row['topic'], row['partition'], row['offset']) in positions]
+        assert len(stored) == len(rows) and len(positions) == len(rows)
+        assert {json.loads(row['value'])['event_id'] for row in stored} == {row['event_id'] for row in rows}
+        api_samples = [dataset.insights('lifecycle') for _ in range(5)]
+        assert all(result['status'] == 200 for result in api_samples)
+        samples = [item['latency_ms'] for item in api_samples]
+        metrics = stack.http('/music-metrics-history/_search', method='POST', body={
+            'size': 10, 'sort': [{'ts_ms': 'desc'}], 'query': {'bool': {'filter': [
+                {'match_phrase': {'query': 'ingest_raw'}},
+                {'range': {'ts_ms': {'gte': acks[0]['ack_ms']}}},
+                {'range': {'input_rows': {'gt': 0}}},
+            ]}}}, service='elasticsearch')
+        stat = {'target_events_s': rate, 'acked_events': len(acks), 'reconciled_events': len(stored),
+                'send_wall_seconds': duration, 'producer_events_s': len(acks) / duration,
+                'lag_snapshot': lag, 'api_sample_count': len(samples),
+                'api_latency_ms': {name: _percentile(samples, p)
+                                   for name, p in [('p50', .5), ('p95', .95), ('p99', .99)]},
+                'hdfs_observed_batch_id': proof['checkpoints']['ingest']['batch_id'],
+                'spark_progress': metrics['body'] if metrics['status'] == 200 else None,
+                'after_send_to_hdfs_verified_seconds': durable_at - started - duration,
+                'es_progress_search_took_ms': metrics['body'].get('took') if metrics['status'] == 200 else None}
+        try:
+            stat['pod_metrics'] = stack.request('GET', '/apis/metrics.k8s.io/v1beta1/namespaces/'
+                                                 + stack.namespace + '/pods')['items']
+        except (OSError, KeyError):
+            stat['pod_metrics'] = None
+        stack.trace('controlled_load', 'MEASURED', stat)
+        all_results.append(stat)
+    stack.save('direction1-load.json', all_results)

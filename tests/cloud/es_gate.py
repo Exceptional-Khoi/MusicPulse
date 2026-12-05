@@ -11,7 +11,8 @@ from pathlib import Path
 class Gate(BaseHTTPRequestHandler):
     def handle_request(self):
         mode=Path('/tmp/qa-es-fault').read_text().strip() if Path('/tmp/qa-es-fault').exists() else ''
-        if mode=='unavailable':
+        batch_write = self.command in ('POST','PUT') and self.path.startswith('/music-insights-batch-active-v-')
+        if mode=='unavailable' or (mode=='batch-writes' and batch_write):
             print('QA_ES_FAULT '+json.dumps({'time_ms':int(time.time()*1000),'method':self.command,'path':self.path,'status':503}),flush=True)
             data=b'{"error":"qa-injected-unavailable"}';self.send_response(503);self.send_header('Content-Length',str(len(data)));self.end_headers();self.wfile.write(data);return
         if mode=='latency':
