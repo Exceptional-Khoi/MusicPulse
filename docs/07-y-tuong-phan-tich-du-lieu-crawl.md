@@ -138,16 +138,16 @@ Một phép so sánh đã tính được: **top 50 Spotify Việt Nam và Thái 
 - [Mẫu Spotify Việt Nam — 200 dòng](../out/country-feasibility-20261007T154533Z/records/spotify_kworb_vn.jsonl); [Thái Lan — 200 dòng](../out/country-feasibility-20261007T154533Z/records/spotify_kworb_th.jsonl).
 - [Response gốc từ Kworb Việt Nam](../out/country-feasibility-20261007T154533Z/http/spotify_kworb_vn.html), kèm response của các nước khác trong cùng thư mục `http/`.
 - [Kết quả thử lại Apple Thái Lan và Nhật](../out/country-feasibility-20261007T155422Z/summary.json).
-- [Script thử crawl](../scripts/crawl-country-feasibility.py): lưu response gốc, JSONL chuẩn hóa và summary; không cần API key.
+- [Script thử crawl](../research/source-surveys/crawl-country-feasibility.py): lưu response gốc, JSONL chuẩn hóa và summary; không cần API key.
 
 ```powershell
-python scripts\crawl-country-feasibility.py --countries vn,th,id,us,jp
+python research\source-surveys\crawl-country-feasibility.py --countries vn,th,id,us,jp
 ```
 
 Mỗi lần chạy tạo thư mục mới trong `out/`. Có thể chuẩn hóa lại response đã lưu mà không gọi mạng:
 
 ```powershell
-python scripts\crawl-country-feasibility.py --reparse --output-dir out\country-feasibility-20261007T154533Z
+python research\source-surveys\crawl-country-feasibility.py --reparse --output-dir out\country-feasibility-20261007T154533Z
 ```
 
 #### Crawl thêm các nguồn khác — cập nhật 08/10/2026
@@ -181,7 +181,7 @@ Dữ liệu và script:
 - [RIAS Singapore — BXH chính](../out/country-additional-20261007T175501Z/records/rias_sg_national.jsonl), [Regional](../out/country-additional-20261007T175501Z/records/rias_sg_regional.jsonl).
 - [Trends country — ô có dữ liệu](../out/country-additional-20261007T175501Z/records/google_trends_country_with_data.jsonl).
 - [Lượt Apple mới](../out/country-feasibility-20261007T172112Z/summary.json), [Mỹ](../out/country-feasibility-20261007T172112Z/records/apple_music_us.jsonl), [Nhật](../out/country-feasibility-20261007T172112Z/records/apple_music_jp.jsonl).
-- [Crawler bổ sung](../scripts/crawl-country-additional.py): không cần API key, giữ raw response. Chạy mới bằng python scripts\crawl-country-additional.py; lấy endpoint RIAS bằng --followup --output-dir <thư mục vừa tạo>; chuẩn hóa offline bằng --reparse --output-dir <thư mục>.
+- [Crawler bổ sung](../research/source-surveys/crawl-country-additional.py): không cần API key, giữ raw response. Chạy mới bằng python research\source-surveys\crawl-country-additional.py; lấy endpoint RIAS bằng --followup --output-dir <thư mục vừa tạo>; chuẩn hóa offline bằng --reparse --output-dir <thư mục>.
 
 Dữ liệu mới được lưu riêng trong out/; chưa tích hợp vào Kafka/Spark/API của ứng dụng.
 

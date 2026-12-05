@@ -156,3 +156,9 @@ Máy phát triển (8 GB RAM, ổ C gần đầy) không chạy nổi cả cụm
 - [docs/03-trien-khai.md](docs/03-trien-khai.md): triển khai trên minikube (Windows) và GKE, sự cố thường gặp
 - [docs/04-kiem-thu.md](docs/04-kiem-thu.md): kịch bản kiểm thử chịu lỗi và mở rộng, kết quả mong đợi
 - [docs/06-bao-cao-du-lieu-crawl.md](docs/06-bao-cao-du-lieu-crawl.md): báo cáo dữ liệu đã crawl và vai trò của từng bảng trong dự án
+
+## Mã offline, khảo sát và báo cáo
+
+- [offline/](offline/README.md) lưu pipeline offline, dữ liệu mẫu và công cụ chạy cục bộ.
+- [research/](research/README.md) lưu mã và dữ liệu khảo sát nguồn.
+- [report/main.tex](report/main.tex) là nguồn LaTeX của báo cáo môn học.

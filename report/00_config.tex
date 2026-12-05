@@ -1,0 +1,132 @@
+\usepackage[utf8]{inputenc}
+\usepackage[T5]{fontenc} % Vietnamese
+\usepackage[vietnamese]{babel}
+\usepackage[fontsize=13pt]{scrextend} % Set fontsize=13pt
+\usepackage[paperheight=29.7cm,paperwidth=21cm,right=2cm,left=3cm,top=2cm,bottom=2.5cm,twoside]{geometry}
+\usepackage{mathptmx} % Times New Roman
+\usepackage{graphicx}
+\usepackage{float}
+\usepackage{tikz}
+\usetikzlibrary{calc, shapes.geometric, arrows.meta, positioning}
+\usepackage{indentfirst}
+\renewcommand{\baselinestretch}{1.2} % Line space 1.2
+\setlength{\parskip}{6pt} % Spacing after
+\setlength{\parindent}{1cm} % First-line indent
+\setlength{\emergencystretch}{3em}
+\usepackage{titlesec}
+\setcounter{secnumdepth}{4} % 4 Heading levels
+\titlespacing*{\section}{0pt}{0pt}{24pt} % Heading 1
+\titleformat*{\section}{\fontsize{16pt}{19.2pt}\selectfont \bfseries \centering}
+
+\titlespacing*{\subsection}{0pt}{10pt}{4pt} % Heading 2
+\titleformat*{\subsection}{\fontsize{14pt}{16.8pt}\selectfont \bfseries}
+
+\titlespacing*{\subsubsection}{0pt}{10pt}{2pt} % Heading 3
+\titleformat*{\subsubsection}{\fontsize{13pt}{15.6pt}\selectfont \bfseries \itshape}
+
+\titlespacing*{\paragraph}{0pt}{8pt}{0pt} % Heading 4
+\titleformat*{\paragraph}{\fontsize{13pt}{15.6pt}\selectfont \bfseries\itshape}
+
+\renewcommand{\figurename}{\fontsize{12pt}{0pt}\selectfont \bfseries Hình}
+\renewcommand{\thefigure}{\thesection.\arabic{figure}}
+\usepackage[font=bf]{caption}
+\captionsetup[figure]{labelsep=space}
+\usepackage{subcaption}
+
+\renewcommand{\tablename}{\fontsize{12pt}{0pt}\selectfont \bfseries Bảng}
+\renewcommand{\thetable}{\thesection.\arabic{table}}
+\captionsetup[table]{labelsep=space}
+
+\usepackage{multicol,multirow,tabularx,booktabs,array}
+\newcolumntype{s}{>{\hsize=.3\hsize}X}
+\newcolumntype{y}{>{\hsize=.4\hsize}X}
+\newcolumntype{d}{>{\hsize=.1\hsize}X}
+\newcolumntype{a}{>{\hsize=1.1\hsize}X}
+\newcolumntype{g}{>{\hsize=5\hsize}X}
+\newcolumntype{C}[1]{>{\hsize=#1\hsize\centering\arraybackslash}X}
+\newcolumntype{R}[1]{>{\hsize=#1\hsize\raggedleft\arraybackslash}X}
+\newcolumntype{L}[1]{>{\hsize=#1\hsize\raggedright\arraybackslash}X}
+\renewcommand{\tabularxcolumn}[1]{>{\small}m{#1}}
+
+\renewcommand{\theequation}{\thesection.\arabic{equation}}
+\newtheorem{theorem}{Định lý}[section]
+\newtheorem{defn}[theorem]{Định nghĩa}
+\newtheorem{corollary}[theorem]{Hệ quả}
+\newtheorem{lemma}[theorem]{Bổ đề}
+
+\renewcommand{\contentsname}{MỤC LỤC}
+\renewcommand{\listfigurename}{DANH MỤC HÌNH VẼ}
+\renewcommand{\listtablename}{DANH MỤC BẢNG BIỂU}
+\renewcommand{\refname}{TÀI LIỆU THAM KHẢO}
+
+\usepackage[table,dvipsnames]{xcolor}
+\definecolor{LightCyan}{rgb}{0.88,1,1}
+\definecolor{codebg}{RGB}{248,249,250}
+\definecolor{codeframe}{RGB}{210,215,220}
+\definecolor{codekw}{RGB}{0,82,163}
+\definecolor{codecmt}{RGB}{95,110,120}
+\definecolor{codestr}{RGB}{163,21,21}
+
+\usepackage{listings}
+\lstset{
+    backgroundcolor=\color{codebg},
+    frame=single,
+    rulecolor=\color{codeframe},
+    basicstyle=\ttfamily\footnotesize,
+    keywordstyle=\color{codekw}\bfseries,
+    commentstyle=\color{codecmt}\itshape,
+    stringstyle=\color{codestr},
+    breaklines=true,
+    breakatwhitespace=false,
+    numbers=left,
+    numberstyle=\tiny\color{gray},
+    numbersep=8pt,
+    tabsize=4,
+    showstringspaces=false,
+    captionpos=b,
+    xleftmargin=12pt,
+    xrightmargin=4pt
+}
+\renewcommand{\lstlistingname}{Đoạn mã}
+
+\usepackage{forloop}
+\newcounter{loopcntr}
+\newcommand{\rpt}[2][1]{\forloop{loopcntr}{0}{\value{loopcntr}<#1}{#2}}
+
+\usepackage[ddmmyyyy]{datetime}
+\usepackage{amsmath, amssymb}
+\usepackage{nameref}
+\usepackage{rotating}
+\usepackage{bm}
+\DeclareRobustCommand{\vect}[1]{\bm{#1}}
+\usepackage[hidelinks,unicode]{hyperref}
+\usepackage{xurl}
+\pdfstringdefDisableCommands{%
+  \renewcommand{\vect}[1]{#1}%
+}
+
+% ==================== STYLE CHO SƠ ĐỒ TIKZ ====================
+\tikzset{
+    box/.style={
+        rectangle, rounded corners=3pt, draw=NavyBlue!80, fill=NavyBlue!6,
+        thick, minimum height=0.85cm, text width=2.8cm, align=center,
+        font=\footnotesize\sffamily
+    },
+    store/.style={
+        cylinder, shape border rotate=90, aspect=0.22, draw=ForestGreen!80,
+        fill=ForestGreen!8, thick, minimum height=1.0cm, minimum width=2.2cm,
+        align=center, font=\footnotesize\sffamily
+    },
+    proc/.style={
+        rectangle, rounded corners=3pt, draw=BurntOrange!90, fill=BurntOrange!10,
+        thick, minimum height=0.85cm, text width=2.9cm, align=center,
+        font=\footnotesize\sffamily
+    },
+    ui/.style={
+        rectangle, rounded corners=4pt, draw=Purple!80, fill=Purple!8,
+        thick, minimum height=0.85cm, text width=2.8cm, align=center,
+        font=\footnotesize\sffamily
+    },
+    arr/.style={-{Stealth[length=2.2mm]}, thick, draw=black!75},
+    darr/.style={-{Stealth[length=2.2mm]}, thick, dashed, draw=black!65}
+}
