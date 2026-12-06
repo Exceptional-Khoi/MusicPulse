@@ -59,9 +59,10 @@ def test_es_outage(stack,dataset):
             lines = stack.kube('logs', '-n', stack.namespace, 'deployment/es-gate', '--tail=300')
             records = [json.loads(line.removeprefix('QA_ES_FAULT ')) for line in lines.splitlines()
                        if line.startswith('QA_ES_FAULT ')]
+            # The connector can fail while discovering the cluster, before bulk writes.
+            connector = ('elasticsearch-hadoop', 'es-hadoop', 'commons-httpclient', '(java/')
             return [record for record in records if record['time_ms'] >= published_ms
-                    and ('elasticsearch-hadoop' in record.get('agent', '').lower()
-                         or 'es-hadoop' in record.get('agent', '').lower()
+                    and (any(name in record.get('agent', '').lower() for name in connector)
                          or '/music-insight-raw/' in record['path'])]
         attempts = poll(sink_attempts, timeout=105, interval=4, guard=stack.guard)
         stack.trace('real_sink_outage_observed', 'PASS', attempts)
