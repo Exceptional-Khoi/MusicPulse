@@ -311,22 +311,33 @@ def main():
     index = inventory(args.hdfs_export, args.archive, output, markets, min_day, markets=configured)
     observations = []
     fetch = Fetch(args.max_requests, 1.2)
+    deferred = False
     if args.verify_kworb and output and args.stage != 'audit':
+        source_dir = output / 'source'
+        source_dir.mkdir(parents=True, exist_ok=True)
         for country in markets:
             for period in ('daily', 'weekly'):
                 url = kworb_url('spotify_kworb', country, period)
                 observation = {'url': url, 'country': country, 'period_type': period}
                 try:
-                    html = fetch(url).decode('utf8')
+                    content = fetch(url)
+                    file = source_dir / f'{country}-{period}.html'
+                    atomic_bytes(file, content)
                     now = int(datetime.now(timezone.utc).timestamp() * 1000)
-                    rows = spotify_page(html, country, period, now)
+                    rows = spotify_page(content.decode('utf8'), country, period, now)
                     day = rows[0]['source_period']
-                    observation.update(verified_source_period=day, valid_records=len(rows), status='SUCCESS')
+                    observation.update(verified_source_period=day, valid_records=len(rows), status='SUCCESS',
+                                       file=file.relative_to(output).as_posix(), sha256=sha256(content).hexdigest())
                     if (period == 'daily' and min_day <= day <= END) or (period == 'weekly' and day in dict((end, start) for start, end in WEEKS)):
                         register(index, rows, True, 'NOT_INGESTED', 'NOT_SENT', output, markets=configured)
                 except (HTTPError, URLError, TimeoutError, ValueError, RuntimeError, OSError) as error:
                     observation.update(status='FAILED', reason=str(error))
+                    deferred = getattr(error, 'code', None) in (403,429) or 'deferred' in str(error)
                 observations.append(observation)
+                if deferred or fetch.requests >= args.max_requests:
+                    break
+            if deferred or fetch.requests >= args.max_requests:
+                break
     rows = make_plan(index, configured)
     totals = defaultdict(Counter)
     for row in rows:
@@ -335,7 +346,8 @@ def main():
     summary = [{'source': k[0], 'country': k[1], 'period_type': k[2], 'requested': sum(v.values()),
                 **dict(v)} for k, v in sorted(totals.items())]
     plan = {'stage': args.stage, 'start': START, 'pilot_start': PILOT, 'end': END,
-            'top': TOP, 'requests': fetch.requests, 'summary': summary, 'entries': rows,
+            'top': TOP, 'requests': fetch.requests, 'source_deferred': deferred,
+            'summary': summary, 'entries': rows,
             'source_checks': observations, 'selected_markets': list(markets),
             'country_coverage': country_coverage(configured, rows)}
     if output:

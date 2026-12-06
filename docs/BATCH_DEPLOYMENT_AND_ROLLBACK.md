@@ -26,6 +26,28 @@ python scripts/publish-dashboard-backfill.py out/direction1/manifest.json --coun
 
 Lệnh publish mặc định kiểm tra file và mô phỏng. Chế độ gửi cần thêm `--execute`, `--ledger <file.sqlite>` và `KAFKA_BOOTSTRAP` đúng phạm vi. Producer gửi theo stable key vào `music.country-charts` và lưu partition/offset. Capture đã nằm trong HDFS được bỏ qua. Nếu kết quả gửi chưa xác định, ledger giữ bản ghi pending để người vận hành đối chiếu Kafka trước khi tiếp tục.
 
+Kworb còn công bố hạng và lượt stream theo quốc gia, ngày hoặc tuần trên từng trang bài hát. Dùng lệnh sau để dựng lại Top 20 Việt Nam. Quy trình chỉ nhận một kỳ khi hạng 1–20 thuộc 20 ID riêng, tách kỳ ngày và tuần. Nếu trang quốc gia trùng kỳ, runner đối chiếu cả hạng, ID và lượt stream với trang đó. Manifest lưu URL và checksum của từng nguồn.
+
+```bash
+python scripts/backfill-kworb-track-history.py --stage pilot --output out/kworb-vn-pilot
+python scripts/validate-backfill-spark.py out/kworb-vn-pilot/manifest.json --output out/kworb-vn-pilot/spark.json
+python scripts/backfill-kworb-track-history.py --stage full --validation out/kworb-vn-pilot/spark.json --track-cache out/kworb-vn-pilot/source/VN --output out/kworb-vn-full
+python scripts/validate-backfill-spark.py out/kworb-vn-full/manifest.json --output out/kworb-vn-full/spark.json
+```
+
+Các lượt kiểm tra nước khác nhận `--country` từ `COUNTRY_MARKETS` và cần bằng chứng Spark đủ 30 kỳ VN. Dùng lại thư mục `--track-cache` để giảm truy cập. Thu lại manifest từ kiểm kê HDFS và archive trước khi xuất file gửi cho QA. Một kỳ có đủ file cục bộ và kỳ đã vào Kafka/HDFS là hai trạng thái riêng.
+
+### Tích lũy các kỳ tương lai
+
+Chạy collector định kỳ trên máy có Python và dependency của crawler. Thí dụ lịch 6 giờ một lần bằng cron hoặc Windows Task Scheduler. Dùng cùng một đường dẫn SQLite trên đĩa bền vững qua mọi lần chạy. Chia các thị trường trong cấu hình thành nhóm với `--market-offset` và `--market-limit`, giữ ngân sách request cho mỗi đợt và giãn giờ chạy giữa các nhóm.
+
+```bash
+python scripts/collect-dated-chart-snapshots.py --archive out/dated-charts.sqlite --country VN --export out/dated-charts
+python scripts/collect-dated-chart-snapshots.py --archive out/dated-charts.sqlite --country VN --coverage-only
+```
+
+Collector lưu phản hồi gốc, SHA-256, ngày nguồn và thời điểm tải theo khóa `(nguồn, nước, loại kỳ, kỳ nguồn)`. Lượt trùng giữ bản đã ghi, thay đổi ở nguồn được báo `SOURCE_CHANGED` để kiểm tra trước khi thay dữ liệu. Báo cáo liệt kê từng ngày hoặc tuần còn thiếu. Nếu nguồn không đăng kỳ mới hoặc tác vụ không chạy trong thời gian nguồn còn hiển thị kỳ đó, dùng backfill để đối chiếu sau. Lệnh này ghi vào archive cục bộ và có thể xuất file JSONL cho luồng QA. Lịch của namespace `music` vẫn suspend trong phạm vi thử nghiệm hiện tại.
+
 ## Retention của các phiên bản Batch
 
 - Các thao tác publish, rollback và cleanup cùng giữ khóa HDFS trên thư mục alias. Khi một driver bị dừng đột ngột giữa chừng, khóa có thể còn lại. Kiểm tra CronJob, Job, tiến trình Spark và alias trước khi xử lý khóa theo quy trình vận hành.

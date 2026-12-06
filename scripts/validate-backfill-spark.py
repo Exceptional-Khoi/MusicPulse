@@ -32,13 +32,16 @@ def main():
     start = plan['pilot_start'] if plan['stage'] == 'pilot' else plan['start']
     first, last = date.fromisoformat(start), date.fromisoformat(plan['end'])
     target = [(first + timedelta(days=i)).isoformat() for i in range((last - first).days + 1)]
+    weekly_last = {row['requested_period'] for row in plan['entries']
+                   if row['source']=='spotify_kworb' and row['period_type']=='weekly'}
     records = []
     expected = set()
     for entry in plan['entries']:
         country = entry['country']
         period = entry['requested_period']
         provider = entry['source']
-        if entry['status'] != 'SUCCESS' or not entry.get('file') or period not in target:
+        period_scope = weekly_last if entry['period_type']=='weekly' else target
+        if entry['status'] != 'SUCCESS' or not entry.get('file') or period not in period_scope:
             continue
         if (plan['stage'] == 'expand') == (country == 'VN'):
             continue
