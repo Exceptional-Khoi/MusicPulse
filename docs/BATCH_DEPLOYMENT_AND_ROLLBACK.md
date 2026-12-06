@@ -21,10 +21,10 @@ Danh sách mặc định và biến môi trường `COUNTRY_MARKETS` được d�
 ```bash
 python scripts/backfill-dashboard-history.py --stage pilot --hdfs-export <inventory.json> --archive <archive> --output out/direction1
 python scripts/validate-backfill-spark.py out/direction1/manifest.json --output out/direction1/spark-validation.json
-python scripts/publish-dashboard-backfill.py out/direction1/manifest.json --country VN
+python scripts/publish-dashboard-backfill.py out/direction1/manifest.json --dry-run --country VN
 ```
 
-Lệnh publish mặc định kiểm tra file và mô phỏng. Chế độ gửi cần thêm `--execute`, `--ledger <file.sqlite>` và `KAFKA_BOOTSTRAP` đúng phạm vi. Producer gửi theo stable key vào `music.country-charts` và lưu partition/offset. Capture đã nằm trong HDFS được bỏ qua. Nếu kết quả gửi chưa xác định, ledger giữ bản ghi pending để người vận hành đối chiếu Kafka trước khi tiếp tục.
+Lệnh mặc định kiểm tra file. Để xác định kỳ thực sự cần ingest, cung cấp inventory mới từ HDFS và Kafka. Chế độ ghi yêu cầu duyệt riêng mã băm của đợt, ledger bền vững và scope ứng dụng xác thực. Quy trình kiểm kê, giới hạn tài nguyên, resume và postflight nằm trong [Direction 1 — kiểm kê và phê duyệt vận hành](DIRECTION1_PRODUCTION_READINESS.md).
 
 Kworb còn công bố hạng và lượt stream theo quốc gia, ngày hoặc tuần trên từng trang bài hát. Dùng lệnh sau để dựng lại Top 20 Việt Nam. Quy trình chỉ nhận một kỳ khi hạng 1–20 thuộc 20 ID riêng, tách kỳ ngày và tuần. Nếu trang quốc gia trùng kỳ, runner đối chiếu cả hạng, ID và lượt stream với trang đó. Manifest lưu URL và checksum của từng nguồn.
 
