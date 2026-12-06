@@ -150,14 +150,15 @@ class DashboardStore:
                 or not es_free or min(es_free) < min_free_bytes or stats.get('_nodes', {}).get('failed', 0)):
             raise RuntimeError('Dashboard storage budget unavailable or exhausted')
 
-    def clean(self, mode, keep, grace_hours, protected):
+    def clean(self, mode, keep, grace_hours, protected, *, now=None):
         if mode == 'off':
             return
         active = self.current()
         if not active:
             raise RuntimeError('Retention requires a readable active generation')
         previous = self.manifest(active).get('previous_index')
-        cutoff = int((datetime.now(timezone.utc) - timedelta(hours=grace_hours)).timestamp() * 1000)
+        now = datetime.now(timezone.utc) if now is None else now
+        cutoff = int((now - timedelta(hours=grace_hours)).timestamp() * 1000)
         inventory = self.inventory()
         candidates = select_retention(inventory, active, previous, protected, keep, cutoff)
         print('BATCH RETENTION ' + json.dumps(dict(mode=mode, active=active, previous=previous,

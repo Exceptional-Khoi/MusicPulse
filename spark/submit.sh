@@ -8,7 +8,7 @@ APP_NAME=$2
 CORES=${3:-2}
 shift $(( $# < 3 ? $# : 3 ))
 PY_FILES=/opt/app/provinces.py,/opt/app/textnorm.py,/opt/app/jobs_common.py
-if [[ "$APP_FILE" == batch_insights.py ]]; then
+if [[ "$APP_FILE" == batch_insights.py || "$APP_FILE" == qa_retention.py ]]; then
   PY_FILES+=,/opt/app/batch_insight_views.py,/opt/app/insights.py
 fi
 export HOME=/tmp PYSPARK_PYTHON=python3

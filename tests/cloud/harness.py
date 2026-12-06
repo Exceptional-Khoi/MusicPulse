@@ -383,7 +383,7 @@ class Harness:
 
     def batch(self,name='batch_views.py',timeout=600,expect_failure=False):
         self.guard(force=True)
-        if name not in ('batch_views.py','batch_similarity.py','batch_insights.py'):raise SafetyError('Unknown test batch entrypoint')
+        if name not in ('batch_views.py','batch_similarity.py','batch_insights.py','qa_retention.py'):raise SafetyError('Unknown test batch entrypoint')
         job_name='qa-'+name.split('.')[0].replace('_','-')+'-'+str(int(time.time()))
         pod=resources(self.scope,self.source)
         driver=next(r for r in pod if r['kind']=='Deployment' and r['metadata']['name']=='speed-layer')

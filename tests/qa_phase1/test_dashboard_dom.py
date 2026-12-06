@@ -77,7 +77,7 @@ def test_vietnamese_date_and_insufficient_lifecycle_label(ui):
     field.fill('31/02/2026')
     page.locator('#refresh').click()
     assert not field.evaluate('(input)=>input.checkValidity()')
-    field.fill('03/12/2026')
+    field.fill('03122026')
     with page.expect_request('**/api/insights/lifecycle?*as_of=2026-12-03*'):
         page.locator('#refresh').click()
     page.get_by_text('Chưa đủ lịch sử để xác định xu hướng', exact=False).first.wait_for()

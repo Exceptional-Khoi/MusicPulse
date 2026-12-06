@@ -1,4 +1,6 @@
 """Run against isolated real services with verified local Top 20 captures."""
+from collections import Counter
+from datetime import date, timedelta
 from hashlib import sha256
 import json
 import os
@@ -48,7 +50,7 @@ def batch_response(stack, path, version):
     return poll(read, timeout=75, interval=2, guard=stack.guard)
 
 
-def verified_captures(manifest):
+def verified_periods(manifest):
     root = manifest.resolve().parent
     report = json.loads(manifest.read_text(encoding='utf8'))
     captures = {}
@@ -71,9 +73,15 @@ def verified_captures(manifest):
             assert row['source_period'] == verified and row['period_type'] == edition
             assert row['data_provider'] == 'spotify_kworb' and row['country_code'] == 'VN'
             assert row['historical_backfill'] is True
-        captures[edition] = rows
-    assert captures.keys() == {'daily', 'weekly'}
+        assert (edition, verified) not in captures
+        captures[edition, verified] = rows
     return captures
+
+
+def verified_captures(manifest):
+    periods = verified_periods(manifest)
+    assert {edition for edition, _ in periods} == {'daily', 'weekly'}
+    return {edition: periods[edition, day] for edition, day in sorted(periods)}
 
 
 def verify_dashboard(stack, day, captures, version):
@@ -122,7 +130,8 @@ def verify_dashboard(stack, day, captures, version):
                     assert row.count() == 1, (edition, title)
                     row.locator('summary').click()
                     value = row.locator('.report-meta').inner_text()
-                    assert value == f"{display_day} \u00b7 #{expected['rank']}"
+                    display_period = '/'.join(reversed(expected['source_period'].split('-')))
+                    assert value == f"{display_period} \u00b7 #{expected['rank']}"
                     displayed.append({'edition': edition, 'title': title, 'period_and_rank': value})
                 page.screenshot(path=str(stack.report/'dashboard-history.png'))
             finally:
@@ -187,6 +196,56 @@ def test_verified_historical_pipeline(stack):
         verify_dashboard(stack, end, captures, batch['run_id'])
     finally:
         dashboard_mode(stack, 'elasticsearch')
+
+
+@case('D1-E2E-002', 'Thirty verified daily and four weekly editions through real Batch serving', 12,
+      timeout=930)
+def test_verified_full_vietnam_history(stack):
+    filename = os.getenv('QA_FULL_HISTORY_MANIFEST')
+    if not filename:
+        pytest.skip('Requires the verified 30-day and four-week VN manifest')
+    full = verified_periods(Path(filename))
+    last_day = date(2026,12,4)
+    expected_days = {(last_day-timedelta(days=i)).isoformat() for i in range(30)}
+    expected_weeks = {'2026-11-12','2026-11-19','2026-11-26','2026-12-03'}
+    assert set(full) == ({('daily', day) for day in expected_days} |
+                         {('weekly', day) for day in expected_weeks})
+    captures = [row for key in sorted(full,reverse=True) for row in full[key]]
+    replay = full['daily',last_day.isoformat()]
+    offered = captures+replay
+    acks = []
+    for start in range(0,len(offered),85):
+        acks.extend(stack.publish([dict(topic=item['topic'], key=item['key'], record=item['value'])
+                                   for item in offered[start:start+85]]))
+    assert len(acks)==700
+    proof = stack.await_records(acks,timeout=195)
+    identities = {(a['topic'],a['partition'],a['offset']) for a in acks}
+    parquet = Counter((r['topic'],r['partition'],r['offset']) for r in proof['hdfs']['rows'])
+    assert len(identities)==700 and all(parquet[offset]==1 for offset in identities)
+    stack.batch('batch_insights.py',timeout=410)
+    index = generation(stack)
+    version = index.removeprefix(ALIAS+'-v-')
+    dashboard_mode(stack,'materialized')
+    try:
+        query = urlencode({'as_of':last_day.isoformat(),'days':30})
+        report = batch_response(stack,'/api/insights/lifecycle?'+query,version)['body']
+        expected = Counter((row['value']['chart_id'],row['value']['title'],
+                            row['value']['source_period'],row['value']['rank']) for row in captures)
+        actual = Counter((item['chart_id'],item['title'],p['period'],p['rank'])
+                         for item in report['items'] for p in item['history'])
+        assert actual==expected
+        assert any(item['periods']>=3 and item['status']!='insufficient_data' for item in report['items'])
+        countries = batch_response(stack,'/api/insights/countries?'+query,version)['body']['items']
+        vietnam, = [item for item in countries if item['country']=='VN']
+        assert vietnam['source_count']==1 and vietnam['observed_days']==30
+        stack.save('full-vietnam-pipeline.json',{'generation':index,'kafka_offsets':len(acks),
+                   'raw_replay_records':len(replay),'unique_served_observations':sum(actual.values()),
+                   'daily_periods':len(expected_days),'weekly_periods':len(expected_weeks),
+                   'countries':countries,'lifecycle':report})
+        stack.trace('full_history_reconciled','PASS',{'generation':version,'raw_offsets':len(identities),
+                    'daily':len(expected_days),'weekly':len(expected_weeks),'served':sum(actual.values())})
+    finally:
+        dashboard_mode(stack,'elasticsearch')
 
 
 @case('D1-REC-001', 'A failed Batch publish keeps the previously validated index active', 40,

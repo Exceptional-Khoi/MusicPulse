@@ -6,6 +6,7 @@ import urllib.parse
 import pytest
 
 from .cases import case
+from .harness import ObservationUnavailable
 from .safety import poll
 from .test_e2e_pipeline import hits
 from .storage_audit import FRESH_HDFS_CODE,assert_fresh_acks
@@ -42,22 +43,25 @@ def test_component_restart(stack,dataset,app):
         stack.trace('fresh_storage_after_fault','PASS',fresh)
 
 
-@case('CR-003','Real ES unavailable then restored with checkpoint retry recovery',220,kind='reliability',destructive=True,timeout=500)
+@case('CR-003','Real ES unavailable then restored with checkpoint retry recovery',35,kind='reliability',destructive=True,timeout=620)
 def test_es_outage(stack,dataset):
     before = dataset.chart_rows([dataset.track('before')])
-    stack.await_records(dataset.publish(before))
+    settled = dataset.publish(before)
+    stack.await_records(settled)
     try:
         stack.es_fault('unavailable')
         # Kubernetes may remove the API from its Service when dependency readiness
         # fails. A request from the pod to loopback distinguishes API behavior.
-        script = (
-            'import urllib.request,urllib.error; '
-            'opener=urllib.request.build_opener(); '
-            'req=urllib.request.Request("http://127.0.0.1:8000/api/insights/lifecycle?days=7"); '
-            'exec("try:\n print(opener.open(req, timeout=15).status)\n'
-            'except urllib.error.HTTPError as exc:\n print(exc.code)")'
-        )
-        status = int(stack.exec('music-api', ['python', '-c', script]).strip())
+        script = """import urllib.error
+import urllib.request
+try:
+    with urllib.request.urlopen("http://127.0.0.1:8000/api/insights/lifecycle?days=7", timeout=15) as response:
+        print(response.status)
+except urllib.error.HTTPError as exc:
+    print(exc.code)
+"""
+        command = f"exec(bytes.fromhex('{script.encode().hex()}'))"
+        status = int(stack.exec('music-api', ['python', '-c', command]).strip())
         stack.trace('outage_api', 'OBSERVED', {'status': status, 'transport': 'pod-loopback'})
         assert status == 503
         published_ms = int(time.time() * 1000)
@@ -75,14 +79,37 @@ def test_es_outage(stack,dataset):
                          or '/music-insight-raw/' in record['path'])]
         attempts = poll(sink_attempts, timeout=105, interval=4, guard=stack.guard)
         stack.trace('real_sink_outage_observed', 'PASS', attempts)
+        invisible = stack.http('/music-insight-raw/_mget', method='POST',
+                               body={'ids': [pending[0]['doc_id']]}, service='elasticsearch')
+        assert invisible['status'] == 200 and not invisible['body']['docs'][0]['found']
+        stack.trace('pre_restore_checkpoints', 'OBSERVED', stack.rpc('checkpoints'))
     finally:
+        restored = time.monotonic()
         stack.es_fault('')
-    proof = stack.await_records(pending, timeout=240)
-    recovered = [document for document in proof['es']['body']['docs'] if document['found']]
-    assert len(recovered) == 1 and recovered[0]['_id'] == pending[0]['doc_id']
-    assert dataset.insights('lifecycle')['status'] == 200
-    stack.trace('es_recovery', 'PASS', {'doc_id': pending[0]['doc_id'], 'injected_to_visible_seconds':
-                                      (int(time.time() * 1000) - published_ms) / 1000})
+    after = dataset.chart_rows([dataset.track('after')], chart_id=dataset.prefix + '-restored')
+    accepted = dataset.publish(after)
+    acks = settled + pending + accepted
+    proof = stack.await_records(acks, timeout=210)
+    recovered = {document['_id'] for document in proof['es']['body']['docs'] if document['found']}
+    assert recovered == {ack['doc_id'] for ack in acks}
+    for ack in acks:
+        key = tuple(ack[field] for field in ('topic', 'partition', 'offset'))
+        assert sum(tuple(row[field] for field in ('topic', 'partition', 'offset')) == key
+                   for row in proof['hdfs']['rows']) == 1
+
+    def ready_insights():
+        try:
+            return dataset.insights('lifecycle')
+        except ObservationUnavailable:
+            return None
+
+    response = poll(ready_insights, lambda value: value is not None and value['status'] == 200,
+                    timeout=70, interval=3, guard=stack.guard)
+    expected_titles = {row['title'] for row in before + records + after}
+    assert expected_titles <= {item['title'] for item in response['body']['items']}
+    stack.trace('es_recovery', 'PASS', {'doc_ids': sorted(recovered), 'acked_records': len(acks),
+                'logical_duplicates': 0, 'data_loss': 0, 'api_status': response['status'],
+                'restore_to_api_seconds': time.monotonic() - restored})
 
 
 @case('CR-004','Real ES latency still permits chart reads',230,kind='reliability',destructive=True,timeout=300)

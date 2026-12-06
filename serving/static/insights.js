@@ -25,6 +25,12 @@ function validateDate() {
  input.setCustomValidity(input.value.trim()&&!readDate(input.value)?'Nhập ngày hợp lệ theo định dạng DD/MM/YYYY.':'');
  return input.reportValidity();
 }
+function editDate(event) {
+ const input=event.currentTarget;
+ const digits=/^(\d{2})(\d{2})(\d{4})$/.exec(input.value);
+ if(digits)input.value=digits.slice(1).join('/');
+ input.setCustomValidity('');
+}
 function params(){
  const p=new URLSearchParams({days:$('#days').value});
  const iso=readDate($('#as-of').value);
@@ -173,6 +179,6 @@ async function load(){
  }catch(e){if(id!==requestId)return;$('#status').textContent=e.message||'Chưa tải được kết quả.';$('#status').classList.add('error');out.replaceChildren(empty('Chưa đọc được dữ liệu. Vui lòng thử lại.'));}
 }
 function navigate(next){if(!titles[next]||!validateDate())return;feature=next;document.body.dataset.feature=feature;document.querySelectorAll('[data-feature]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.feature===feature)));history.replaceState(null,'','#'+feature);load();}
-document.querySelectorAll('[data-feature]').forEach(b=>b.onclick=()=>navigate(b.dataset.feature));document.querySelectorAll('[data-go]').forEach(b=>b.onclick=()=>navigate(b.dataset.go));$('.brand').onclick=e=>{e.preventDefault();navigate('home');};$('#as-of').oninput=()=>$('#as-of').setCustomValidity('');$('#filters').onsubmit=e=>{e.preventDefault();if(!validateDate())return;cache.clear();load();};$('#comment-sort').onchange=load;
+document.querySelectorAll('[data-feature]').forEach(b=>b.onclick=()=>navigate(b.dataset.feature));document.querySelectorAll('[data-go]').forEach(b=>b.onclick=()=>navigate(b.dataset.go));$('.brand').onclick=e=>{e.preventDefault();navigate('home');};$('#as-of').oninput=editDate;$('#filters').onsubmit=e=>{e.preventDefault();if(!validateDate())return;cache.clear();load();};$('#comment-sort').onchange=()=>{if(validateDate())load();};
 try{if(localStorage.getItem('music-theme')==='light')document.body.classList.add('light');}catch{}
 $('#theme-toggle').onclick=()=>{document.body.classList.toggle('light');try{localStorage.setItem('music-theme',document.body.classList.contains('light')?'light':'dark');}catch{}};$('#help').onclick=()=>$('#help-dialog').showModal();$('#close-help').onclick=()=>$('#help-dialog').close();$('#as-of').value=displayDate(new Date().toISOString().slice(0,10));navigate(titles[location.hash.slice(1)]?location.hash.slice(1):'home');
