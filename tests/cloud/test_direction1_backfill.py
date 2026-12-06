@@ -9,6 +9,7 @@ from urllib.parse import urlencode, urlsplit
 import pytest
 
 from .cases import case
+from .harness import ObservationUnavailable
 from .safety import poll
 
 ALIAS = 'music-insights-batch-active'
@@ -28,6 +29,23 @@ def dashboard_mode(stack, mode):
     api['env'].append({'name': 'INSIGHT_BACKEND', 'value': mode})
     stack.patch('Deployment', 'music-api', {'spec': {'template': {'spec': {'containers': [api]}}}})
     stack.ready('Deployment', 'music-api', timeout=180)
+
+
+def batch_response(stack, path, version):
+    """Wait for the Service endpoint after the owned API Deployment switches mode."""
+    def read():
+        try:
+            payload = stack.rpc('http', {'url': 'http://music-api:8000' + path, 'timeout': 4},
+                                timeout=10, read_retries=1)
+        except ObservationUnavailable:
+            return None
+        if payload['status'] == 503:
+            return None
+        assert payload['status'] == 200, payload
+        data = payload['body']['data']
+        return payload if data['mode'] == 'materialized' and data['version'] == version else None
+
+    return poll(read, timeout=75, interval=2, guard=stack.guard)
 
 
 def verified_captures(manifest):
@@ -144,26 +162,27 @@ def test_verified_historical_pipeline(stack):
     assert '_SUCCESS' in {entry['pathSuffix'] for entry in storage['FileStatuses']['FileStatus']}
     stack.trace('versioned_views', 'PASS', {'manifest': batch, 'hdfs': storage})
     dashboard_mode(stack, 'materialized')
-    end = max(wave[0]['value']['source_period'] for wave in captures.values())
-    payload = stack.http('/api/insights/lifecycle?' + urlencode({'as_of': end, 'days': 7}))
-    assert payload['status'] == 200
-    assert payload['body']['data']['version'] == batch['run_id']
-    for edition, wave in captures.items():
-        oracle = {(row['value']['title'], row['value']['source_period'], row['value']['rank']) for row in wave}
-        chart_id = wave[0]['value']['chart_id']
-        tracks = [item for item in payload['body']['items'] if item['chart_id'] == chart_id]
-        actual = {(track['title'], point['period'], point['rank'])
-                  for track in tracks for point in track['history']}
-        assert len(tracks) == len(actual) == 20, edition
-        assert actual == oracle, edition
-    maps = stack.http('/api/insights/countries?' + urlencode({'as_of': end, 'days': 7}))
-    assert maps['status'] == 200
-    country = next(item for item in maps['body']['items'] if item['country'] == 'VN')
-    assert country['source_count'] == country['observed_days'] == 1
-    assert stack.http('/')['status'] == 200
-    stack.trace('dashboard_api', 'PASS', {'run': batch['run_id'], 'items': payload['body']['items'],
-                                        'country': country, 'html_status': 200})
     try:
+        end = max(wave[0]['value']['source_period'] for wave in captures.values())
+        query = urlencode({'as_of': end, 'days': 7})
+        payload = batch_response(stack, '/api/insights/lifecycle?' + query, batch['run_id'])
+        assert payload['status'] == 200
+        assert payload['body']['data']['version'] == batch['run_id']
+        for edition, wave in captures.items():
+            oracle = {(row['value']['title'], row['value']['source_period'], row['value']['rank']) for row in wave}
+            chart_id = wave[0]['value']['chart_id']
+            tracks = [item for item in payload['body']['items'] if item['chart_id'] == chart_id]
+            actual = {(track['title'], point['period'], point['rank'])
+                      for track in tracks for point in track['history']}
+            assert len(tracks) == len(actual) == 20, edition
+            assert actual == oracle, edition
+        maps = batch_response(stack, '/api/insights/countries?' + query, batch['run_id'])
+        assert maps['status'] == 200
+        country = next(item for item in maps['body']['items'] if item['country'] == 'VN')
+        assert country['source_count'] == country['observed_days'] == 1
+        assert stack.http('/')['status'] == 200
+        stack.trace('dashboard_api', 'PASS', {'run': batch['run_id'], 'items': payload['body']['items'],
+                                            'country': country, 'html_status': 200})
         verify_dashboard(stack, end, captures, batch['run_id'])
     finally:
         dashboard_mode(stack, 'elasticsearch')

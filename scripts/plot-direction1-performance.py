@@ -13,6 +13,8 @@ def main():
     rows = json.loads(args.measurements.read_text(encoding='utf8'))
     if not rows or any(row['acked_events'] != row['reconciled_events'] for row in rows):
         raise ValueError('Chart requires measured, reconciled workload samples')
+    import matplotlib
+    matplotlib.use("Agg")
     import matplotlib.pyplot as plt
 
     rates = [row['target_events_s'] for row in rows]
@@ -23,9 +25,9 @@ def main():
     axes[0].plot(rates, achieved, marker='o', color='#155887', label='Acknowledged rate')
     axes[0].set_ylabel('Events per second')
     axes[0].legend()
-    axes[1].plot(rates, latencies, marker='o', color='#a63620')
+    axes[1].plot(rates, latencies, marker='o', linestyle='none', color='#a63620')
     axes[1].set_ylabel('API latency P95 (ms)')
-    axes[1].set_title('Nearest-rank P95 with five samples per pace')
+    axes[1].set_title('Five sequential API reads after each run')
     for axis in axes:
         axis.set_xlabel('Requested events per second')
         axis.set_xticks(rates)
