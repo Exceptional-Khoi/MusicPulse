@@ -78,7 +78,7 @@ def test_versioned_batch_rollout(stack,dataset):
     events+=dataset.publish([playlist],'music.playlists')
     stack.await_records(events)
     job=run('--publish','--retention','dry-run','--run-id','qaops-a')
-    logs=stack.kube('logs','-n',stack.namespace,'job/'+job,'--tail=160')
+    logs=stack.kube('logs','-n',stack.namespace,'job/'+job)
     assert 'Batch artifact verified:' in logs and 'BATCH STORAGE ' in logs and 'BATCH RETENTION ' in logs
     active_a=generation(stack)
     manifest_a=checked_generation(stack,active_a)
