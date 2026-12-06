@@ -27,6 +27,24 @@ Nhóm đầu là VN, sau đó TH và ID. Những nhóm sau lấy động từ `C
 
 Trước khi chạy lịch, đối chiếu checksum ConfigMap mà CronJob mount với phiên bản đã qua QA. Khi Batch runtime đủ điều kiện, chạy manual Job có giới hạn, kiểm tra Job hoàn thành, parity, generation trước và sau cùng khả năng chuyển alias về generation trước. Dùng retention dry-run với scope view; cần hai generation đọc được trước khi đánh giá rollback alias. Giám sát lỗi Job, tuổi generation, Kafka lag, CPU, RAM, dung lượng HDFS/ES và lock. Đối chiếu lịch của `batch-views` và `batch-similarity` để giảm xung đột thời điểm với Streaming.
 
+### Đóng gói phiên bản và staging
+
+```powershell
+python scripts/package-batch-insights.py --namespace music --output batch-artifact.json
+```
+
+Lệnh render cục bộ tạo ConfigMap immutable theo checksum và CronJob suspend trỏ vào đúng tên đó. Kiểm tra danh sách file, checksum, namespace, context và diff trước khi apply. `submit.sh` dừng trước Spark nếu thiếu dependency hoặc hash lệch. Giữ ConfigMap hiện tại, xuất CronJob YAML hiện tại để có thể khôi phục volume reference, args, environment và lịch sau phê duyệt. Sau khi đồng bộ artifact, CronJob ứng dụng tiếp tục suspend trong lúc xác minh Job thủ công.
+
+1. Trước khi dựng ứng viên, lưu alias, manifest, số document, timestamp/kỳ nguồn và kết quả của ba API trên generation A. Kiểm tra HDFS `_SUCCESS`, đủ dung lượng lưu A, B và thư mục tạm. Dùng khóa publish trong scope `/views/dashboard`.
+2. Chạy Job độc lập từ artifact đã duyệt với `--stage --retention dry-run` và run ID riêng để dựng B từ raw đã commit. Alias tiếp tục trỏ A. Kiểm tra Parquet, manifest, số document và các kỳ mới trong B.
+3. Dùng phiên bản FastAPI hiện tại trong QA hoặc một tiến trình preview được cấp quyền chỉ đọc B bằng hàm `materialized_insights.read`. So các field của Thứ hạng, Bản đồ và Playlist với A và kết quả mong đợi của các kỳ mới. Lưu bằng chứng cùng đúng index và mã băm artifact.
+4. Sau khi kiểm tra đạt và được duyệt publish, dùng Job độc lập cùng artifact với `--activate-staged <index-B> --expected-active <index-A> --retention dry-run`. Job kiểm lại A đang active, manifest A/B, B đã stage chống A, HDFS commit, index B bị khóa ghi và số document trước khi chuyển alias nguyên tử.
+5. Kiểm tra API trực tiếp đang phục vụ B. Nếu lệch, dùng Job cùng artifact với `--rollback-to <index-A>` và kiểm tra ba API lại. Giữ A và B, kiểm tra retention dry-run. Sau lỗi ghi ES hoặc manifest không hợp lệ, đối chiếu alias và generation trước khi chạy lại.
+
+Mức dự phòng ban đầu là 50 MiB HDFS và 50 MiB ES mỗi generation, ngưỡng free tối thiểu 2 GiB cho rollout. Đối chiếu kích thước thật ở lần thử. Manifest DS giới hạn driver 1.400 MiB, request 1 GiB, CPU limit 1 core và 1 core executor Spark, Job timeout 1.800 giây, backoff 0. Dùng phép đo QA và thời gian Job thực tế trước khi duyệt giờ chạy. Lịch 55 phút mỗi 3 giờ gần Batch Similarity lúc phút 40 và Batch Views lúc phút 10 giờ kế tiếp. `Forbid` chỉ áp dụng cho cùng một CronJob. Kiểm tra Job đang hoạt động và worker còn core khi chọn lượt manual đầu, đề xuất đổi lịch sau khi có telemetry về chồng lấn.
+
+Driver ghi mẫu `DRIVER_MEMORY` gồm memory cgroup, JVM heap/non-heap, Python RSS và GC, cùng số dòng/byte state theo query nếu Spark cung cấp. Nếu OOM tái diễn, lưu các mẫu trước restart, trạng thái cgroup, cùng logs và checkpoint. Các khóa checkpoint vẫn dùng nguyên tên khi chuyển sang bản có telemetry.
+
 | Phê duyệt | Hành động cụ thể |
 |---|---|
 | 1 | Nhập một đợt backfill vào Kafka/HDFS ứng dụng theo mã băm kế hoạch |

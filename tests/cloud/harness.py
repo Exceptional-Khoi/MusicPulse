@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shlex
 import socket
 import subprocess
 import threading
@@ -381,7 +382,7 @@ class Harness:
         self.exec('es-gate',['python','-c',code])
         self.trace('es_fault','INJECTED' if mode else 'RESTORED',{'mode':mode})
 
-    def batch(self,name='batch_views.py',timeout=600,expect_failure=False):
+    def batch(self,name='batch_views.py',timeout=600,expect_failure=False,*,flags=None,artifact=None):
         self.guard(force=True)
         if name not in ('batch_views.py','batch_similarity.py','batch_insights.py','qa_retention.py'):raise SafetyError('Unknown test batch entrypoint')
         job_name='qa-'+name.split('.')[0].replace('_','-')+'-'+str(int(time.time()))
@@ -390,7 +391,17 @@ class Harness:
         template=driver['spec']['template'];template['metadata']['labels']['app']=job_name
         spec=template['spec'];spec['restartPolicy']='Never';c=spec['containers'][0]
         c['name']='batch';cmd='exec bash /opt/app/submit.sh '+name+' qa-batch 1'
-        if name=='batch_insights.py':cmd+=' --publish --partitions 2'
+        if flags is not None:
+            if name!='batch_insights.py':raise SafetyError('Custom flags require the Batch Insights entrypoint')
+            cmd+=' '+shlex.join(flags)
+        elif name=='batch_insights.py':cmd+=' --publish --partitions 2'
+        if artifact:
+            ref=artifact['metadata']['name']
+            owned(self.get('ConfigMap',ref),self.run_id,self.namespace)
+            spec['volumes'][0]['configMap']['name']=ref
+            digest=artifact['metadata']['annotations']['trend2playlist.io/code-sha256']
+            c['env'].append({'name':'BATCH_ARTIFACT_SHA256','value':digest})
+            template['metadata']['annotations']={'trend2playlist.io/code-sha256':digest}
         c['args']=[cmd];c.pop('readinessProbe',None)
         obj={'apiVersion':'batch/v1','kind':'Job','metadata':{'name':job_name,'namespace':self.namespace,'labels':{LABEL:self.run_id}},
              'spec':{'backoffLimit':0,'activeDeadlineSeconds':timeout,'template':template}}
