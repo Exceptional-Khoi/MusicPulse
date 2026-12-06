@@ -56,3 +56,22 @@ Collector lưu phản hồi gốc, SHA-256, ngày nguồn và thời điểm t�
 - Dừng publish nếu dung lượng trống thấp hoặc số lượng/dung lượng version đạt giới hạn. Mức mặc định là 24 generation hoặc 2 GiB dữ liệu view đã lưu, và tối thiểu 256 MiB còn trống mỗi hệ lưu trữ. HDFS tính dung lượng đã nhân bản, Elasticsearch tính cả bản sao.
 - Để rollback view, sử dụng job `batch_insights.py --rollback-to <index>` với cùng alias và HDFS root. Rollback chỉ nhận generation đã xác minh. Các thao tác đổi alias cần dùng cùng cơ chế khóa để giữ bất biến.
 - Khi triển khai CronJob với ConfigMap phiên bản riêng, phải có `batch_retention.py` cùng các module Spark. Giữ chế độ dry-run và suspend cho tới khi có bằng chứng chạy thực tế, rollback và đủ dung lượng. `--retention apply` chỉ dùng khi policy đã được duyệt trên môi trường tương ứng.
+
+## Xác minh trên GKE QA trước khi phát hành
+
+Dùng tệp scope đã duyệt với project, cluster, zone, context, namespace và run ID trùng nhau. Runner kiểm tra dung lượng node hiện có, tạo dịch vụ riêng trong namespace QA, sử dụng storage tạm và kiểm kê ownership trước cleanup.
+
+```bash
+QA_FULL_HISTORY_MANIFEST="$(pwd)/out/kworb-vn-full/manifest.json" \
+python scripts/run-cloud-tests.py gke-all --scope <approved-scope.json> \
+  --case-id D1-E2E-002 --case-id D1-API-001 --case-id D1-SCALE-002 \
+  --report-dir test_reports/direction1/recheck
+```
+
+Chạy `CR-003`, `D1-REC-001` và `D1-RET-001` với `gke-reliability` và `--allow-destructive` trên scope riêng. `D1-RET-001` tạo ba generation tổng hợp và truyền thời gian kiểm thử vào cleanup. Xem `retention-apply.json` để đối chiếu index, thư mục HDFS, active, rollback và dung lượng trước/sau. `D1-SCALE-002` giữ cùng tải và cùng cấu hình tài nguyên mỗi worker, kiểm tra executor thực thi task rồi đo Kafka lag, throughput, latency và tài nguyên. Runner chọn số worker mà quota cho phép.
+
+```bash
+python scripts/plot-direction1-scaleout.py test_reports/direction1/recheck/scale-out.json test_reports/direction1/recheck/SCALE_OUT.png
+```
+
+Khi đánh giá bật lịch ứng dụng, kiểm tra checksum bản đang phát hành, kết quả thử Job và rollback, dung lượng hiện có, tuổi dữ liệu và giới hạn API với khoảng ngày dự kiến. Báo cáo `test_reports/direction1/DIRECTION1_REPORT.md` ghi số đo và phạm vi QA.
