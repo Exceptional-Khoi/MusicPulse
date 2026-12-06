@@ -103,6 +103,8 @@ def parquet_rows(observer, selected, bound, start, end):
     import pyarrow.parquet as pq
     states = Counter()
     result = []
+    latest = {}
+    positions = set()
     for path, payload in bytes_for_files(observer, selected):
         topic = path.split('/')[3].removeprefix('topic=')
         frame = pq.read_table(io.BytesIO(payload), columns=['partition','offset','value'])
@@ -110,6 +112,13 @@ def parquet_rows(observer, selected, bound, start, end):
             part, offset = str(row['partition']), row['offset']
             if offset >= bound[topic][part]:
                 raise ValueError('Raw file contains offset outside capture bounds')
+            position = topic,part,offset
+            if position in positions:
+                states['duplicate_offsets'] += 1
+            positions.add(position)
+            if (topic,part) not in latest or latest[topic,part]['offset'] < offset:
+                latest[topic,part] = {'topic':topic,'partition':int(part),'offset':offset,
+                                      'payload_sha256':sha256(row['value'].encode('utf8'))}
             try:
                 value = json.loads(row['value'])
             except (ValueError,TypeError):
@@ -122,7 +131,18 @@ def parquet_rows(observer, selected, bound, start, end):
                 states['in_window'] += 1
             else:
                 states['outside_window_or_unknown'] += 1
-    return result, states
+    return result, states, list(latest.values())
+
+
+def raw_sink_samples(observer, charts):
+    checked=[]
+    for item in charts:
+        identifier = f"{item['topic']}:{item['partition']}:{item['offset']}"
+        hit = observer.read('/music-insight-raw/_doc/'+identifier,'elasticsearch')
+        value = hit['body'].get('_source',{}).get('value') if isinstance(hit['body'],dict) else None
+        checked.append({**item,'es_status':hit['status'],
+                        'payload_match':isinstance(value,str) and sha256(value.encode('utf8'))==item['payload_sha256']})
+    return checked
 
 
 @contextmanager
@@ -268,7 +288,9 @@ def main():
         observer.save('raw-file-inventory.json',{'bytes':sum(selected.values()),'files':selected})
         kafka = kafka_tail(observer,before['offsets'],plan['start'],plan['end'])
         observer.save('kafka-tail.json',kafka)
-        rows, states = parquet_rows(observer,selected,before['offsets'],plan['start'],plan['end'])
+        rows, states, latest_chart_offsets = parquet_rows(observer,selected,before['offsets'],plan['start'],plan['end'])
+        sample=raw_sink_samples(observer,latest_chart_offsets)
+        observer.save('raw-sink-samples.json',sample)
         after = checkpoint(observer)
         if before['query_id'] != after['query_id'] or before['batch'] > after['batch']:
             raise ValueError('Streaming checkpoint changed identity or regressed')
@@ -276,9 +298,9 @@ def main():
                   'obs_utc':datetime.now(timezone.utc).isoformat(),
                   'manifest_sha256':sha256(args.manifest.read_bytes()),'checkpoint':before,'checkpoint_after':after,
                   'kafka':kafka,'raw_rows':rows,'active_view_rows':view_rows,'raw_scan':states,'raw_files':len(selected),
-                  'raw_bytes':sum(selected.values()),'active':batch['active']}
+                  'raw_bytes':sum(selected.values()),'raw_sink_samples':sample,'active':batch['active']}
         observer.save('inventory.json',result)
-        print(json.dumps({k:v for k,v in result.items() if k not in ('raw_rows','active_view_rows','kafka')},ensure_ascii=False))
+        print(json.dumps({k:v for k,v in result.items() if k not in ('raw_rows','active_view_rows','kafka','raw_sink_samples')},ensure_ascii=False))
     finally:
         observer.close()
 
