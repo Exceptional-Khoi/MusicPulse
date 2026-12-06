@@ -38,9 +38,11 @@ def main():
     counts = [row['worker_count'] for row in data]
     figure, axes = plt.subplots(2, 2, figsize=(11, 8), layout='constrained')
     speed, lag, resources, latency = axes.flat
-    speed.plot(counts, [r['processed_rows_s_observed'] for r in data], 'o-', label='Spark, nonempty batches')
+    speed.plot(counts, [r['processed_rows_s_observed'] for r in data], 'o-', label='Spark, sampled batches')
     speed.plot(counts, [r['producer_events_s'] for r in data], 's--', label='Producer ACK')
-    speed.set(xlabel='Spark workers', ylabel='Records / second', xticks=counts, title='Measured throughput')
+    if all('full_reconciled_rows_s' in row for row in data):
+        speed.plot(counts, [r['full_reconciled_rows_s'] for r in data], 'D-', label='Full Kafka to HDFS')
+    speed.set(xlabel='Spark workers', ylabel='Records / second', xticks=counts, title='Measured throughput', ylim=(0,None))
     speed.legend()
     for row in data:
         readings = row['lag']
@@ -53,7 +55,8 @@ def main():
     inventory = [(row['worker_count'], *item) for row in data for item in quantities(row)]
     if inventory:
         cpu_axis = resources.twinx()
-        names = [f'{count}w · {name.rsplit("-",1)[-1]}' for count,name,*_ in inventory]
+        names = [f'{count}w · '+('driver' if name.startswith('speed-layer-') else name.rsplit('-',1)[-1])
+                 for count,name,*_ in inventory]
         indexes = range(len(names))
         resources.bar([i-.16 for i in indexes], [r[2] for r in inventory], .32, label='CPU')
         cpu_axis.bar([i+.16 for i in indexes], [r[3] for r in inventory], .32, color='tab:orange', label='RAM')
@@ -65,9 +68,12 @@ def main():
     else:
         resources.text(.5,.5,'NOT MEASURED',ha='center',va='center',transform=resources.transAxes)
     resources.set_title('Peak of sampled Spark pod readings')
-    latency.plot(counts, [r['p95_ack_to_checkpoint_observed_ms']/1000 for r in data], 'o-')
+    seconds = [r['p95_ack_to_checkpoint_observed_ms']/1000 for r in data]
+    latency.plot(counts, seconds, 'o-')
+    for count, elapsed in zip(counts,seconds):
+        latency.annotate(f'{elapsed:.2f}', (count,elapsed), xytext=(0,8), textcoords='offset points', ha='center')
     latency.set(xlabel='Spark workers', ylabel='Seconds', xticks=counts,
-                title='P95 ACK to observed committed offset')
+                title='P95 ACK to observed committed offset', ylim=(0,max(seconds)*1.15))
     figure.savefig(args.output, dpi=180)
 
 
