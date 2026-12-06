@@ -104,7 +104,8 @@ def verify_dashboard(stack, day, captures, version):
                 page.route('**/*', lambda route: route.continue_() if
                            route.request.url.startswith(base + '/') else route.abort())
                 page.goto(base + '/#lifecycle', wait_until='domcontentloaded')
-                page.locator('#as-of').fill(day)
+                display_day = '/'.join(reversed(day.split('-')))
+                page.locator('#as-of').fill(display_day)
                 def is_pilot_response(response):
                     return '/api/insights/lifecycle?' in response.url and 'as_of=' + day in response.url
 
@@ -121,7 +122,7 @@ def verify_dashboard(stack, day, captures, version):
                     assert row.count() == 1, (edition, title)
                     row.locator('summary').click()
                     value = row.locator('.report-meta').inner_text()
-                    assert value == f"{day} \u00b7 #{expected['rank']}"
+                    assert value == f"{display_day} \u00b7 #{expected['rank']}"
                     displayed.append({'edition': edition, 'title': title, 'period_and_rank': value})
                 page.screenshot(path=str(stack.report/'dashboard-history.png'))
             finally:
