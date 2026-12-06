@@ -44,27 +44,35 @@ def test_component_restart(stack,dataset,app):
 
 @case('CR-003','Real ES unavailable then restored with checkpoint retry recovery',220,kind='reliability',destructive=True,timeout=500)
 def test_es_outage(stack,dataset):
-    stack.await_records(dataset.publish([dataset.event('before')],'music.events'))
+    before = dataset.chart_rows([dataset.track('before')])
+    stack.await_records(dataset.publish(before))
     try:
         stack.es_fault('unavailable')
-        response=dataset.insights('lifecycle');stack.trace('outage_api','OBSERVED',response)
-        assert response['status']==503,'Dependency failure must not silently fall back to archive'
-        pending=dataset.publish([dataset.event('during')],'music.events')
-        published_ms=int(time.time()*1000)
-        def observed_sink_attempt():
-            text=stack.kube('logs','-n',stack.namespace,'deployment/es-gate','--tail=150')
-            values=[]
-            for line in text.splitlines():
-                if line.startswith('QA_ES_FAULT '):values.append(json.loads(line[len('QA_ES_FAULT '):]))
-            # No API reads here; health probes only use /_cluster/health. A new non-health
-            # connector request proves the actual Spark sink encountered the outage.
-            return [v for v in values if v['time_ms']>=published_ms and v['path'].split('?')[0]!='/_cluster/health']
-        attempts=poll(observed_sink_attempt,timeout=70,interval=3,guard=stack.guard)
-        stack.trace('real_sink_outage_observed','PASS',attempts)
-    finally:stack.es_fault('')
-    stack.await_records(pending,timeout=240)
-    poll(lambda: hits(stack,'music-rt-plays',{'match':{'track_key':dataset.track()}}),
-         lambda rows: sum(r['_source']['plays'] for r in rows)==2,timeout=120,interval=3,guard=stack.guard)
+        response = dataset.insights('lifecycle')
+        stack.trace('outage_api', 'OBSERVED', response)
+        assert response['status'] == 503
+        published_ms = int(time.time() * 1000)
+        records = dataset.chart_rows([dataset.track('during')], chart_id=dataset.prefix + '-outage')
+        pending = dataset.publish(records)
+
+        def sink_attempts():
+            lines = stack.kube('logs', '-n', stack.namespace, 'deployment/es-gate', '--tail=300')
+            records = [json.loads(line.removeprefix('QA_ES_FAULT ')) for line in lines.splitlines()
+                       if line.startswith('QA_ES_FAULT ')]
+            return [record for record in records if record['time_ms'] >= published_ms
+                    and ('elasticsearch-hadoop' in record.get('agent', '').lower()
+                         or 'es-hadoop' in record.get('agent', '').lower()
+                         or '/music-insight-raw/' in record['path'])]
+        attempts = poll(sink_attempts, timeout=105, interval=4, guard=stack.guard)
+        stack.trace('real_sink_outage_observed', 'PASS', attempts)
+    finally:
+        stack.es_fault('')
+    proof = stack.await_records(pending, timeout=240)
+    recovered = [document for document in proof['es']['body']['docs'] if document['found']]
+    assert len(recovered) == 1 and recovered[0]['_id'] == pending[0]['doc_id']
+    assert dataset.insights('lifecycle')['status'] == 200
+    stack.trace('es_recovery', 'PASS', {'doc_id': pending[0]['doc_id'], 'injected_to_visible_seconds':
+                                      (int(time.time() * 1000) - published_ms) / 1000})
 
 
 @case('CR-004','Real ES latency still permits chart reads',230,kind='reliability',destructive=True,timeout=300)
@@ -82,7 +90,7 @@ def _percentile(values, quantile):
     return samples[math.ceil(quantile * len(samples)) - 1]
 
 
-@case('D1-PERF-001', 'Three bounded producer rates reconciled with Kafka, Spark and HDFS', 285,
+@case('D1-PERF-001', 'Three bounded producer rates reconciled with Kafka, Spark and HDFS', 20,
       kind='performance', timeout=900)
 def test_bounded_ingestion_and_api_latency(stack, dataset):
     all_results = []

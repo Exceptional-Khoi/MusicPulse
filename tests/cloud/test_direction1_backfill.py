@@ -2,12 +2,14 @@
 from hashlib import sha256
 import json
 import os
+import re
 from pathlib import Path
 from urllib.parse import urlencode, urlsplit
 
 import pytest
 
 from .cases import case
+from .safety import poll
 
 ALIAS = 'music-insights-batch-active'
 
@@ -56,7 +58,63 @@ def verified_captures(manifest):
     return captures
 
 
-@case('D1-E2E-001', 'Verified daily and weekly source through Kafka, HDFS and Batch API', 280,
+def verify_dashboard(stack, day, captures, version):
+    try:
+        from playwright.sync_api import sync_playwright
+    except ImportError:
+        stack.trace('browser_dashboard', 'NOT MEASURED', {'reason': 'Playwright unavailable'})
+        return
+    process, log = stack._spawn(
+        ['kubectl', '--context=' + stack.scope['context'], '-n', stack.namespace,
+         'port-forward', 'svc/music-api', ':8000', '--address=127.0.0.1'],
+        'dashboard-forward',
+    )
+
+    def address():
+        match = re.search(r'127\.0\.0\.1:(\d+)', log.read_text(encoding='utf8', errors='replace'))
+        if process.poll() is not None:
+            raise RuntimeError('Owned dashboard port-forward exited')
+        return 'http://127.0.0.1:' + match[1] if match else None
+
+    try:
+        base = poll(address, timeout=30, interval=.25, guard=stack.guard)
+        with sync_playwright() as playwright:
+            options = {'channel': 'msedge'} if os.name == 'nt' else {}
+            browser = playwright.chromium.launch(headless=True, **options)
+            try:
+                page = browser.new_page(viewport={'width': 1280, 'height': 820})
+                page.route('**/*', lambda route: route.continue_() if
+                           route.request.url.startswith(base + '/') else route.abort())
+                page.goto(base + '/#lifecycle', wait_until='domcontentloaded')
+                page.locator('#as-of').fill(day)
+                def is_pilot_response(response):
+                    return '/api/insights/lifecycle?' in response.url and 'as_of=' + day in response.url
+
+                with page.expect_response(is_pilot_response, timeout=30000) as done:
+                    page.locator('#refresh').click()
+                assert done.value.status == 200 and done.value.json()['data']['version'] == version
+                page.wait_for_selector('tbody tr', timeout=30000)
+                displayed = []
+                for edition, records in captures.items():
+                    expected = records[0]['value']
+                    title = expected['title']
+                    row = (page.locator('tbody tr').filter(has_text=expected['chart_id'].replace('_', ' '))
+                           .filter(has=page.get_by_text(title, exact=True)))
+                    assert row.count() == 1, (edition, title)
+                    row.locator('summary').click()
+                    value = row.locator('.report-meta').inner_text()
+                    assert value == f"{day} \u00b7 #{expected['rank']}"
+                    displayed.append({'edition': edition, 'title': title, 'period_and_rank': value})
+                page.screenshot(path=str(stack.report/'dashboard-history.png'))
+            finally:
+                browser.close()
+    finally:
+        if process.poll() is None:
+            process.terminate()
+    stack.trace('browser_dashboard', 'PASS', {'day': day, 'version': version, 'displayed': displayed})
+
+
+@case('D1-E2E-001', 'Verified daily and weekly source through Kafka, HDFS and Batch API', 10,
       timeout=700)
 def test_verified_historical_pipeline(stack):
     filename = os.getenv('QA_HISTORICAL_MANIFEST')
@@ -105,10 +163,13 @@ def test_verified_historical_pipeline(stack):
     assert stack.http('/')['status'] == 200
     stack.trace('dashboard_api', 'PASS', {'run': batch['run_id'], 'items': payload['body']['items'],
                                         'country': country, 'html_status': 200})
-    dashboard_mode(stack, 'elasticsearch')
+    try:
+        verify_dashboard(stack, end, captures, batch['run_id'])
+    finally:
+        dashboard_mode(stack, 'elasticsearch')
 
 
-@case('D1-REC-001', 'A failed Batch publish keeps the previously validated index active', 295,
+@case('D1-REC-001', 'A failed Batch publish keeps the previously validated index active', 40,
       kind='reliability', destructive=True, timeout=1100)
 def test_failed_publish_keeps_generation(stack, dataset):
     seeded = dataset.publish(dataset.chart_rows([dataset.track('a'), dataset.track('b')]))
