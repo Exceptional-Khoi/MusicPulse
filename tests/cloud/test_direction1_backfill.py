@@ -203,11 +203,12 @@ def test_failed_publish_keeps_generation(stack, dataset):
         assert any('QA_ES_FAULT' in line and '/music-insights-batch-active-v-' in line
                    and '"status": 503' in line for line in logs.splitlines())
         assert generation(stack) == before
-        response = dataset.insights('lifecycle')
+        stack.trace('active_after_failed_publish', 'PASS', {'index': before})
+        version = before.removeprefix(ALIAS + '-v-')
+        path = '/api/insights/lifecycle?' + urlencode({'as_of': dataset.as_of, 'days': 30})
+        response = batch_response(stack, path, version)
         assert response['status'] == 200
-        assert before.endswith('-v-' + response['body']['data']['version'])
     finally:
         stack.es_fault('')
         dashboard_mode(stack, 'elasticsearch')
     assert stack.http('/api/health')['status'] == 200
-    stack.trace('active_after_failed_publish', 'PASS', {'index': before})

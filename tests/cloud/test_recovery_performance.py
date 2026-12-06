@@ -48,9 +48,18 @@ def test_es_outage(stack,dataset):
     stack.await_records(dataset.publish(before))
     try:
         stack.es_fault('unavailable')
-        response = dataset.insights('lifecycle')
-        stack.trace('outage_api', 'OBSERVED', response)
-        assert response['status'] == 503
+        # Kubernetes may remove the API from its Service when dependency readiness
+        # fails. A request from the pod to loopback distinguishes API behavior.
+        script = (
+            'import urllib.request,urllib.error; '
+            'opener=urllib.request.build_opener(); '
+            'req=urllib.request.Request("http://127.0.0.1:8000/api/insights/lifecycle?days=7"); '
+            'exec("try:\n print(opener.open(req, timeout=15).status)\n'
+            'except urllib.error.HTTPError as exc:\n print(exc.code)")'
+        )
+        status = int(stack.exec('music-api', ['python', '-c', script]).strip())
+        stack.trace('outage_api', 'OBSERVED', {'status': status, 'transport': 'pod-loopback'})
+        assert status == 503
         published_ms = int(time.time() * 1000)
         records = dataset.chart_rows([dataset.track('during')], chart_id=dataset.prefix + '-outage')
         pending = dataset.publish(records)
