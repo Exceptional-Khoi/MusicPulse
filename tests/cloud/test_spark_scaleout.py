@@ -2,9 +2,11 @@
 import ast
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
+from copy import deepcopy
 import json
 import math
 import time
+from unittest.mock import Mock
 
 import pytest
 
@@ -17,13 +19,16 @@ WAVES = 6
 PER_WAVE = 100
 
 
-def spark_get(stack, service, path):
+def spark_get(stack, service, path, expected_type):
     try:
         response = stack.rpc('http', {'url': 'http://'+service+path, 'timeout': 4},
                              timeout=12, read_retries=1)
     except ObservationUnavailable:
         return None
-    return response['body'] if response['status'] == 200 else None
+    # During a driver rollout Spark can return an HTML page with status 200
+    # before the REST endpoint starts serving its application JSON.
+    body = response['body']
+    return body if response['status'] == 200 and isinstance(body, expected_type) else None
 
 
 def event_lag(stack):
@@ -39,13 +44,13 @@ def event_lag(stack):
 
 
 def topology(stack, workers):
-    applications = spark_get(stack, 'speed-layer-ui:4040', '/api/v1/applications') or []
+    applications = spark_get(stack, 'speed-layer-ui:4040', '/api/v1/applications', list) or []
     if not applications:
         return None
     app = applications[0]['id']
-    executors = spark_get(stack, 'speed-layer-ui:4040', f'/api/v1/applications/{app}/executors') or []
+    executors = spark_get(stack, 'speed-layer-ui:4040', f'/api/v1/applications/{app}/executors', list) or []
     active = [e for e in executors if e['id'] != 'driver' and e.get('isActive')]
-    master = spark_get(stack, 'spark-master:8080', '/json/') or {}
+    master = spark_get(stack, 'spark-master:8080', '/json/', dict) or {}
     hosts = {entry['host'] for entry in master.get('workers', []) if entry.get('state') == 'ALIVE'}
     if len(hosts) != workers or len(active) != workers:
         return None
@@ -53,6 +58,18 @@ def topology(stack, workers):
     if assigned != hosts or any(e['totalCores'] != 1 for e in active):
         return None
     return {'app':app,'workers':sorted(hosts),'executors':active,'allocated_cores':len(active)}
+
+
+def test_starting_spark_ui_returns_no_topology_until_json_is_ready():
+    stack = Mock()
+    stack.rpc.side_effect = [
+        {'status':200,'body':'<html>Starting Spark</html>'},
+        {'status':200,'body':[{'id':'app-1'}]},
+        {'status':200,'body':[{'id':'1','isActive':True,'hostPort':'worker-a:7079','totalCores':1}]},
+        {'status':200,'body':{'workers':[{'host':'worker-a','state':'ALIVE'}]}},
+    ]
+    assert topology(stack,1) is None
+    assert topology(stack,1)['allocated_cores'] == 1
 
 
 def size_options(stack, worker):
@@ -156,11 +173,14 @@ def scenario(stack, dataset, workers, before):
         assert covered
         ack_latencies.append(min(covered)-a['ack_ms'])
     execution_ms = sum(r['duration_ms'] for r in progress.values())
+    reconciled_seconds = (samples[-1]['t_ms'] - initial['t_ms'])/1000
     return {'worker_count':workers,'requested_events_s':RATE,'producer_events_s':count/producer_seconds,
             'producer_seconds':producer_seconds,'kafka_offsets':len(observed),'hdfs_records':len(stored),
             'lost':0,'logical_duplicates':0,'partitions':sorted(initial['broker']),
             'lag':samples,'p95_ack_to_checkpoint_observed_ms':sorted(ack_latencies)[math.ceil(.95*count)-1],
-            'progress':list(progress.values()),'processed_rows_s_observed':sum(r['input_rows'] for r in progress.values())*1000/execution_ms,
+            'progress':list(progress.values()),'progress_sampled_rows':sum(r['input_rows'] for r in progress.values()),
+            'processed_rows_s_observed':sum(r['input_rows'] for r in progress.values())*1000/execution_ms,
+            'full_reconciliation_seconds':reconciled_seconds,'full_reconciled_rows_s':count/reconciled_seconds,
             'topology':after,'pod_metrics':metrics}
 
 
@@ -173,7 +193,6 @@ def test_spark_worker_scale_out(stack,dataset):
     if limit<2:
         pytest.skip('BLOCKED: owned resource quota cannot fit two unchanged Spark worker pods')
     results = []
-    from copy import deepcopy
     try:
         for count in range(1,limit+1):
             initial = configure(stack,count,deepcopy(old_worker[0]),deepcopy(old_driver[0]))
