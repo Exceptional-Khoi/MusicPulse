@@ -77,37 +77,46 @@ def test_versioned_batch_rollout(stack,dataset):
               'crawled_ms':dataset.now,'platform_id':first,'track_key':first,'title':'QA song','artists':['QA Artist']}
     events+=dataset.publish([playlist],'music.playlists')
     stack.await_records(events)
-    job=run('--publish','--retention','dry-run','--run-id','qa-ops-a')
+    job=run('--publish','--retention','dry-run','--run-id','qaops-a')
     logs=stack.kube('logs','-n',stack.namespace,'job/'+job,'--tail=160')
     assert 'Batch artifact verified:' in logs and 'BATCH STORAGE ' in logs and 'BATCH RETENTION ' in logs
     active_a=generation(stack)
-    checked_generation(stack,active_a)
+    manifest_a=checked_generation(stack,active_a)
     dashboard_mode(stack,'materialized')
-    original=version_payloads(stack,dataset.as_of,'qa-ops-a')
+    original=version_payloads(stack,dataset.as_of,'qaops-a')
+    stack.save('batch-a-evidence.json',{'manifest':manifest_a,'api':original})
 
     next_song=dataset.track('b')
     new=dataset.publish(dataset.chart_rows([next_song],day=dataset.day))
     stack.await_records(new)
-    run('--stage','--retention','dry-run','--run-id','qa-ops-b')
-    candidate=ALIAS+'-v-qa-ops-b'
+    run('--stage','--retention','dry-run','--run-id','qaops-b')
+    candidate=ALIAS+'-v-qaops-b'
     manifest=checked_generation(stack,candidate)
     assert manifest['previous_index']==active_a and manifest['staged'] is True
     assert generation(stack)==active_a
     staged=preview(stack,candidate,dataset.as_of)
     assert {first,next_song} <= {item['track_id'] for item in staged['lifecycle']['items']}
     assert all(staged[f]['input_records']>=original[f]['input_records'] for f in FEATURES)
+    assert version_payloads(stack,dataset.as_of,'qaops-a')==original
+    stack.save('batch-b-staged-evidence.json',{'manifest':manifest,'preview':staged,'alias':active_a})
     run('--activate-staged',candidate,'--expected-active',active_a,'--retention','dry-run')
     assert generation(stack)==candidate
-    active=version_payloads(stack,dataset.as_of,'qa-ops-b')
+    active=version_payloads(stack,dataset.as_of,'qaops-b')
     assert active==staged
+    stack.save('batch-b-activated-evidence.json',{'alias':candidate,'api':active})
     run('--rollback-to',active_a)
     assert generation(stack)==active_a
-    assert version_payloads(stack,dataset.as_of,'qa-ops-a')==original
+    assert version_payloads(stack,dataset.as_of,'qaops-a')==original
 
     try:
         stack.es_fault('batch-writes')
-        run('--stage','--retention','dry-run','--run-id','qa-ops-failed',failure=True)
+        run('--stage','--retention','dry-run','--run-id','qaops-failed',failure=True)
+        gate=stack.kube('logs','-n',stack.namespace,'deployment/es-gate','--tail=100')
+        fault=next(json.loads(row.split('QA_ES_FAULT ',1)[1]) for row in gate.splitlines()
+                   if 'QA_ES_FAULT ' in row and ALIAS+'-v-qaops-failed' in row)
+        assert fault['status']==503 and fault['method']=='PUT'
         assert generation(stack)==active_a
+        stack.save('batch-write-failure.json',{'fault':fault,'alias':active_a})
     finally:
         stack.es_fault('')
     job=run('--retention-only','--retention','dry-run','--protect-index',candidate)
