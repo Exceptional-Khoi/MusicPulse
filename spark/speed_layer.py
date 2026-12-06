@@ -11,14 +11,13 @@ Các streaming query (chọn bằng SPEED_QUERIES, mặc định chạy tất c�
 Chịu lỗi: mỗi query có checkpoint trên HDFS; pod driver chết -> k8s khởi động lại -> Spark đọc
 checkpoint và tiếp tục từ offset Kafka cuối cùng. Ghi ES theo id cố định nên ghi lại không bị trùng.
 """
-import json
 import os
-from pathlib import Path
 import time
 
 from pyspark.sql import Window
 from pyspark.sql import functions as F
 
+from driver_telemetry import emit_memory, emit_progress
 from jobs_common import (CKPT, COMMENT_SCHEMA, CHART_SCHEMA, EVENT_SCHEMA, KAFKA_BOOTSTRAP, LAKE, TOPICS,
                          es_put, es_write, es_write_latest, get_spark, mention_udf, mention_weight_col, now_ms, read_view)
 
@@ -280,49 +279,9 @@ if "recommend" in QUERIES:
 print("Started streaming queries:", [q.name for q in started], flush=True)
 
 
-def driver_memory_sample():
-    sample = {}
-    for root, fields in (
-        (Path('/sys/fs/cgroup'), {'current':'memory.current','peak':'memory.peak','limit':'memory.max'}),
-        (Path('/sys/fs/cgroup/memory'), {'current':'memory.usage_in_bytes','peak':'memory.max_usage_in_bytes',
-                                        'limit':'memory.limit_in_bytes'}),
-    ):
-        for name, filename in fields.items():
-            try:
-                value = (root / filename).read_text().strip()
-                if value.isdecimal():
-                    sample[name+'_bytes'] = int(value)
-            except OSError:
-                pass
-        if sample:
-            break
-    try:
-        events = Path('/sys/fs/cgroup/memory.events').read_text().splitlines()
-        sample['cgroup_events'] = {name:int(value) for name, value in map(str.split, events)
-                                   if name in {'high','max','oom','oom_kill'}}
-    except (OSError, ValueError):
-        pass
-    try:
-        rss = next(line.split()[1] for line in Path('/proc/self/status').read_text().splitlines()
-                   if line.startswith('VmRSS:'))
-        sample['python_rss_bytes'] = int(rss)*1024
-    except (OSError, StopIteration, ValueError):
-        pass
-    jvm = spark.sparkContext._jvm.java.lang.management.ManagementFactory
-    memory = jvm.getMemoryMXBean()
-    for key, value in (('jvm_heap',memory.getHeapMemoryUsage()),('jvm_non_heap',memory.getNonHeapMemoryUsage())):
-        sample[key+'_used_bytes'] = value.getUsed()
-        sample[key+'_committed_bytes'] = value.getCommitted()
-    sample['jvm_gc_ms'] = sum(max(0, bean.getCollectionTime()) for bean in jvm.getGarbageCollectorMXBeans())
-    return sample
-
-
 def report_progress():
     """Ghi throughput từng query vào ES (music-metrics) để theo dõi khi test scalability."""
-    try:
-        print("DRIVER_MEMORY " + json.dumps(driver_memory_sample(), sort_keys=True), flush=True)
-    except Exception as exc:
-        print("Driver memory sample unavailable:", type(exc).__name__, flush=True)
+    emit_memory(spark)
     for q in spark.streams.active:
         p = q.lastProgress
         if not p:
@@ -331,10 +290,7 @@ def report_progress():
                "input_rps": round(p.get("inputRowsPerSecond") or 0.0, 2),
                "processed_rps": round(p.get("processedRowsPerSecond") or 0.0, 2),
                "duration_ms": (p.get("durationMs") or {}).get("triggerExecution"), "ts_ms": now_ms()}
-        operators = p.get("stateOperators") or []
-        if operators:
-            doc['state_rows'] = sum(op.get('numRowsTotal',0) for op in operators)
-            doc['state_bytes'] = sum(op.get('memoryUsedBytes',0) for op in operators)
+        emit_progress(p)
         print("PROGRESS", doc, flush=True)
         try:
             es_put("music-metrics", q.name, doc)
