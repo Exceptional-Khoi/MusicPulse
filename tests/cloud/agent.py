@@ -198,8 +198,8 @@ def producer():
 
 
 def publish(messages, rate=None):
-    if rate is not None and (type(rate) is not int or not 1 <= rate <= 20):
-        raise ValueError('Owned benchmark rate must be 1 through 20 messages per second')
+    if rate is not None and (type(rate) is not int or not 1 <= rate <= 30):
+        raise ValueError('Owned benchmark rate must be 1 through 30 messages per second')
     pacing_started = time.monotonic()
     if len(messages)>100:raise ValueError('At most100 messages per RPC')
     p=producer();acks=[]

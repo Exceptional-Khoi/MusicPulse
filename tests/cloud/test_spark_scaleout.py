@@ -117,13 +117,14 @@ def snapshot_metrics(stack):
         return []
 
 
-def scenario(stack, dataset, workers, before):
-    count = WAVES*PER_WAVE
-    rows = [dataset.event(f'workers{workers}-{i}', track=dataset.track(f'w{workers}-independent'), synthetic=True)
+def scenario(stack, dataset, workers, before, *, rate=RATE, waves=WAVES, key='', detail=False):
+    count = waves*PER_WAVE
+    rows = [dataset.event(f'workers{workers}-{key}-{i}', track=dataset.track(f'w{workers}-independent'), synthetic=True)
             for i in range(count)]
     messages = [{**message,'partition':i%3} for i,message in enumerate(dataset.messages(rows,'music.events'))]
     initial = event_lag(stack)
     assert set(initial['broker']) == {'0','1','2'}
+    earlier_stages = stage_attempts(stack,before['app']) if detail else set()
     samples = [initial]
     metrics = [snapshot_metrics(stack)]
     sent = []
@@ -131,7 +132,7 @@ def scenario(stack, dataset, workers, before):
     def send():
         started = time.monotonic()
         for i in range(0,count,PER_WAVE):
-            sent.extend(stack.rpc('publish',{'messages':messages[i:i+PER_WAVE], 'rate':RATE},timeout=25))
+            sent.extend(stack.rpc('publish',{'messages':messages[i:i+PER_WAVE], 'rate':rate},timeout=25))
         return time.monotonic()-started
     with ThreadPoolExecutor(max_workers=1) as executor:
         workload = executor.submit(send)
@@ -160,7 +161,7 @@ def scenario(stack, dataset, workers, before):
             record = ast.literal_eval(line.removeprefix('PROGRESS '))
             if record['query']=='ingest_raw' and record['input_rows']>0 and record['batch_id']>initial['batch_id']:
                 progress[record['batch_id']] = record
-    assert len(progress) >= 3, 'Benchmark requires at least three nonempty micro-batches'
+    assert len(progress) >= (1 if detail else 3), 'No usable observations for nonempty micro-batches'
     after = topology(stack, workers)
     assert after
     observed_before = {e['id']:e['totalTasks'] for e in before['executors']}
@@ -174,7 +175,7 @@ def scenario(stack, dataset, workers, before):
         ack_latencies.append(min(covered)-a['ack_ms'])
     execution_ms = sum(r['duration_ms'] for r in progress.values())
     reconciled_seconds = (samples[-1]['t_ms'] - initial['t_ms'])/1000
-    return {'worker_count':workers,'requested_events_s':RATE,'producer_events_s':count/producer_seconds,
+    result = {'worker_count':workers,'requested_events_s':rate,'producer_events_s':count/producer_seconds,
             'producer_seconds':producer_seconds,'kafka_offsets':len(observed),'hdfs_records':len(stored),
             'lost':0,'logical_duplicates':0,'partitions':sorted(initial['broker']),
             'lag':samples,'p95_ack_to_checkpoint_observed_ms':sorted(ack_latencies)[math.ceil(.95*count)-1],
@@ -182,6 +183,87 @@ def scenario(stack, dataset, workers, before):
             'processed_rows_s_observed':sum(r['input_rows'] for r in progress.values())*1000/execution_ms,
             'full_reconciliation_seconds':reconciled_seconds,'full_reconciled_rows_s':count/reconciled_seconds,
             'topology':after,'pod_metrics':metrics}
+    if detail:
+        committed_ms = max(a['ack_ms']+dt for a,dt in zip(sent,ack_latencies))
+        first_ack_ms = min(a['ack_ms'] for a in sent)
+        result.update(key=key,ack_latencies_ms=ack_latencies,
+                      steady_checkpoint_rows_s=count*1000/(committed_ms-first_ack_ms),
+                      measurement_window_ms=committed_ms-first_ack_ms,
+                      executor_tasks={e['id']:e['totalTasks']-observed_before.get(e['id'],0)
+                                      for e in after['executors']},
+                      executor_metrics=execution_metrics(stack,after['app'],earlier_stages),
+                      errors=0)
+    return result
+
+
+def stage_attempts(stack, app):
+    path = f'/api/v1/applications/{app}/stages?status=complete'
+    rows = spark_get(stack,'speed-layer-ui:4040',path,list)
+    return {(row['stageId'],row['attemptId']) for row in rows or []}
+
+
+def execution_metrics(stack, app, earlier):
+    totals = {}
+    observed = stage_attempts(stack,app) - earlier
+    for stage, attempt in sorted(observed)[-24:]:
+        path = f'/api/v1/applications/{app}/stages/{stage}/{attempt}/taskList?length=64'
+        rows = spark_get(stack,'speed-layer-ui:4040',path,list) or []
+        for row in rows:
+            metrics = row.get('taskMetrics')
+            if not metrics:
+                continue
+            item = totals.setdefault(row['executorId'],{
+                'tasks_sampled':0,'executorCpuTime_ns':0,'jvmGcTime_ms':0,'peakExecutionMemory_bytes':None})
+            item['tasks_sampled'] += 1
+            item['executorCpuTime_ns'] += metrics.get('executorCpuTime',0)
+            item['jvmGcTime_ms'] += metrics.get('jvmGcTime',0)
+            if metrics.get('peakExecutionMemory') is not None:
+                item['peakExecutionMemory_bytes'] = max(item['peakExecutionMemory_bytes'] or 0,
+                                                        metrics['peakExecutionMemory'])
+    return {'distinct_completed_stages':len(observed),'by_executor':totals}
+
+
+def warm_up(stack,dataset,workers):
+    records = [dataset.event(f'warm-{workers}-{i}',synthetic=True) for i in range(120)]
+    messages = [{**message,'partition':i%3}
+                for i,message in enumerate(dataset.messages(records,'music.events'))]
+    acks = []
+    for start in range(0,len(messages),PER_WAVE):
+        acks.extend(stack.rpc('publish',{'messages':messages[start:start+PER_WAVE],'rate':18},timeout=25))
+    stack.await_records(acks,timeout=145)
+    assert event_lag(stack)['lag']==0
+
+
+@case('D1-SCALE-003','Repeated, warmed one-to-two-worker ingestion comparison',55,
+      kind='performance',timeout=1550)
+def test_warmed_scale_out(stack,dataset):
+    workers = stack.get('Deployment','spark-worker')['spec']['template']['spec']['containers']
+    driver = stack.get('Deployment','speed-layer')['spec']['template']['spec']['containers']
+    capacity = size_options(stack,workers[0])
+    stack.save('steady-design.json',{'eligible_workers':capacity,'rates':[18,30],
+               'repeats':2,'records_per_run':500,'warm_up_per_configuration':120})
+    if capacity<2:
+        pytest.skip('BLOCKED: existing QA quota cannot host two fixed workers')
+    results = []
+    try:
+        for count in (1,2):
+            configure(stack,count,deepcopy(workers[0]),deepcopy(driver[0]))
+            warm_up(stack,dataset,count)
+            for repeat, rates in enumerate(((18,30),(30,18)),1):
+                for rate in rates:
+                    before = poll(lambda: topology(stack,count),timeout=90,interval=3,guard=stack.guard)
+                    measurement = scenario(stack,dataset,count,before,rate=rate,waves=5,
+                                           key=f'{rate}-{repeat}',detail=True)
+                    results.append(measurement)
+                    stack.save('steady-scale-out.json',results)
+    finally:
+        # The runner owns this namespace and will delete its controllers.
+        # Leave the original specifications in place even when a measurement aborts.
+        stack.patch('Deployment','speed-layer',{'spec':{'replicas':0}})
+        stack.patch('Deployment','spark-worker',{'spec':{'replicas':1,'template':{'spec':{'containers':workers}}}})
+        stack.ready('Deployment','spark-worker',timeout=150)
+        stack.patch('Deployment','speed-layer',{'spec':{'replicas':1,'template':{'spec':{'containers':driver}}}})
+        stack.ready('Deployment','speed-layer',timeout=240)
 
 
 @case('D1-SCALE-002', 'Fixed partitioned workload with verified tasks on multiple Spark workers', 50,
