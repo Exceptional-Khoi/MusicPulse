@@ -7,11 +7,23 @@ export MSYS_NO_PATHCONV=1
 cd "$(dirname "$0")/.."
 NS=music
 SHARED=(--from-file=shared/provinces.py --from-file=shared/textnorm.py)
+CRAWLER_RUNTIME=(
+  --from-file=crawler/common.py
+  --from-file=crawler/requirements.txt
+  --from-file=crawler/run_crawler.py
+  --from-file=crawler/simulator.py
+  --from-file=crawler/src_apple.py
+  --from-file=crawler/src_country_public.py
+  --from-file=crawler/src_spotify.py
+  --from-file=crawler/src_trends.py
+  --from-file=crawler/src_youtube.py
+  --from-file=crawler/src_zing.py
+)
 cm() {
   local name=$1; shift
   kubectl -n "$NS" create configmap "$name" "$@" --dry-run=client -o yaml | kubectl apply -f -
 }
-cm crawler-code --from-file=crawler/ "${SHARED[@]}"
+cm crawler-code "${CRAWLER_RUNTIME[@]}" "${SHARED[@]}"
 cm spark-code --from-file=spark/ "${SHARED[@]}"
 cm serving-code --from-file=serving/api.py --from-file=serving/insights.py --from-file=serving/es_setup.py --from-file=serving/requirements.txt "${SHARED[@]}"
 cm dashboard-static --from-file=serving/static/

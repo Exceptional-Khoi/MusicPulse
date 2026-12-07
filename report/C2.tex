@@ -1,0 +1,55 @@
+\section*{CHƯƠNG 2. CƠ SỞ LÝ THUYẾT VÀ CÔNG NGHỆ SỬ DỤNG}
+\addcontentsline{toc}{section}{\numberline{}CHƯƠNG 2. CƠ SỞ LÝ THUYẾT VÀ CÔNG NGHỆ SỬ DỤNG}
+\setcounter{section}{2}
+\setcounter{subsection}{0}
+\setcounter{figure}{0}
+\setcounter{table}{0}
+\setcounter{equation}{0}
+
+\subsection{Kiến trúc xử lý dữ liệu lớn: Kiến trúc Lambda}
+
+Hệ thống được thiết kế theo \textbf{Kiến trúc Lambda (Lambda Architecture)} do Nathan Marz đề xuất~\cite{marz2015big}, nhằm giải quyết bài toán cân bằng giữa độ trễ thấp (\textit{low latency}), thông lượng cao (\textit{high throughput}) và khả năng chịu lỗi con người (\textit{human fault tolerance}). Kiến trúc gồm ba lớp chính xoay quanh tập dữ liệu gốc bất biến:
+\begin{enumerate}
+    \item \textbf{Master Dataset (Tập dữ liệu gốc bất biến):} Lưu trữ toàn bộ dữ liệu thô theo cơ chế chỉ ghi thêm (\textit{append-only}, bất biến). Trong hệ thống, lớp này được hiện thực bằng \textbf{Hadoop HDFS} dưới định dạng hướng cột Parquet, phân vùng theo \texttt{topic} và ngày \texttt{dt}.
+    \item \textbf{Batch Layer (Lớp xử lý lô):} Định kỳ quét lại toàn bộ (hoặc cửa sổ dài hạn) của Master Dataset để tính toán các góc nhìn tổng hợp chính xác (\textit{Batch Views}), khắc phục sai lệch hoặc thiếu sót của xử lý luồng. Trong hệ thống, hai tác vụ Spark Batch đảm nhiệm lớp này.
+    \item \textbf{Speed Layer (Lớp xử lý luồng):} Xử lý liên tục dữ liệu mới phát sinh với độ trễ thấp (vài giây đến 1 phút) để bù đắp khoảng trễ giữa hai lần chạy Batch, tạo ra các \textit{Real-time Views}. Lớp này được triển khai bằng \textbf{Spark Structured Streaming} với 7 truy vấn chạy song song.
+    \item \textbf{Serving Layer (Lớp phục vụ):} Lập chỉ mục các Batch Views, Real-time Views và Raw Insight để phục vụ truy vấn độ trễ thấp từ ứng dụng. Hệ thống sử dụng \textbf{Elasticsearch} kết hợp web backend \textbf{FastAPI}.
+\end{enumerate}
+
+Nhóm nghiên cứu lựa chọn \textbf{Lambda Architecture} thay vì Kappa Architecture thuần túy vì bài toán phân tích âm nhạc đòi hỏi nhiều phép tính toàn cục không thể thực hiện đơn giản trên luồng đơn lẻ: hợp nhất thực thể đa nền tảng (Entity Resolution) dựa trên tần suất toàn lịch sử, làm mượt Bayes với tỷ lệ chia sẻ toàn quốc, và phép tự kết nối (\textit{self-join}) tính ma trận tương đồng Item-Item Collaborative Filtering.
+
+\subsection{Công nghệ thu thập và truyền tải dữ liệu (Apache Kafka)}
+
+\textbf{Apache Kafka 3.9.2} đóng vai trò lớp đệm phân tán (\textit{distributed commit log}) tách rời (\textit{decouple}) giữa các producer thu thập dữ liệu và các consumer xử lý phân tán~\cite{kreps2011kafka}. Các cơ chế cốt lõi được khai thác trong hệ thống bao gồm:
+\begin{itemize}
+    \item \textbf{Chế độ KRaft (Kafka Raft Metadata Mode):} Thay thế hoàn toàn Apache ZooKeeper bằng giao thức đồng thuận Raft tích hợp sẵn giữa các broker/controller (cổng 9092 cho client và 9093 cho controller), giúp giảm số thành phần stateful cần vận hành trên Kubernetes.
+    \item \textbf{Topic, Partition và Offset:} Mỗi luồng dữ liệu nghiệp vụ được tách thành một \textit{Topic}. Mỗi topic được chia thành nhiều \textit{Partition} độc lập để song song hóa đọc/ghi. Mỗi bản ghi trong một partition được gán một số thứ tự tăng dần bất biến gọi là \textit{Offset}. Bộ ba \texttt{(topic, partition, offset)} tạo thành tọa độ định danh duy nhất cho phép Spark xử lý lại (\textit{replay}) một cách lũy đẳng (\textit{idempotent}).
+    \item \textbf{Nhân bản và Độ bền (Replication \& ISR):} Toàn bộ 6 topic trong cụm đều cấu hình hệ số nhân bản $\text{Replication Factor} = 3$ trên 3 broker với $\text{min.insync.replicas} = 2$. Phía producer (\texttt{KafkaSink}) thiết lập \texttt{acks=all}, \texttt{retries=10}, \texttt{linger\_ms=50}, nén \texttt{gzip} và \texttt{max\_in\_flight\_requests\_per\_connection=1} nhằm ngăn mất dữ liệu khi một broker gặp sự cố đồng thời bảo toàn thứ tự gói tin.
+\end{itemize}
+
+\subsection{Công nghệ lưu trữ phân tán}
+
+Hệ thống áp dụng chiến lược lưu trữ đa dạng (\textit{Polyglot Persistence}) phù hợp với đặc thù truy cập của từng tầng dữ liệu:
+
+\subsubsection{Hadoop HDFS 3.4.1 và Định dạng Apache Parquet}
+\textbf{HDFS (Hadoop Distributed File System)}~\cite{shvachko2010hdfs} lưu trữ dữ liệu quy mô lớn theo kiến trúc Master--Slave gồm một \textbf{NameNode} quản lý cây thư mục/metadata (\texttt{fsimage} và \texttt{edit logs}) cùng các \textbf{DataNode} lưu trữ các khối dữ liệu vật lý (\textit{blocks}) được nhân bản trên nhiều nút (profile \texttt{full} đặt \texttt{dfs.replication=3} cho Spark writer). Do NameNode sử dụng PVC 1 GiB, hệ thống triển khai bổ sung dịch vụ \textbf{SecondaryNameNode} (\texttt{hdfs-checkpoint}) để định kỳ hợp nhất \texttt{edit logs} vào \texttt{fsimage}, ngăn metadata phình to vượt giới hạn đĩa.
+
+Dữ liệu trên HDFS được lưu dưới định dạng \textbf{Apache Parquet} -- định dạng lưu trữ hướng cột (\textit{columnar storage}) hỗ trợ nén hiệu quả theo cột, đọc chọn lọc cột (\textit{column pruning}) và bỏ qua phân vùng không liên quan (\textit{partition pruning}) theo cấu trúc thư mục kiểu Hive \texttt{topic=.../dt=YYYY-MM-DD/}.
+
+\subsubsection{Elasticsearch 8.19.22}
+\textbf{Elasticsearch}~\cite{elasticsearch-docs} là công cụ tìm kiếm và phân tích phân tán dựa trên Apache Lucene, lưu trữ tài liệu JSON được lập chỉ mục nghịch đảo (\textit{inverted index}). Trong hệ thống, cụm 3 node Elasticsearch đóng vai trò Serving Store với cấu hình Index Template thống nhất (\texttt{music-*}): 1 primary shard và 1 replica shard (profile \texttt{full}), chu kỳ làm mới \texttt{refresh\_interval = 2s}. Trường \texttt{value} chứa chuỗi JSON thô trong \texttt{music-insight-raw} được cấu hình \texttt{index: false} để tiết kiệm bộ nhớ lập chỉ mục, trong khi các trường siêu dữ liệu lọc (\texttt{insight\_type}, \texttt{insight\_crawled\_ms}, \texttt{insight\_period}) được lập chỉ mục riêng biệt.
+
+\subsection{Công nghệ xử lý phân tán (Apache Spark 3.5.9)}
+
+\textbf{Apache Spark 3.5.9} là nền tảng tính toán phân tán trong bộ nhớ (\textit{in-memory computing})~\cite{zaharia2016spark}, hỗ trợ thống nhất cả xử lý lô và xử lý luồng trên cùng một bộ máy thực thi:
+\begin{itemize}
+    \item \textbf{DataFrame và Catalyst Optimizer:} Thay vì thao tác cấp thấp trên RDD, toàn bộ tác vụ xử lý Spark sử dụng Spark SQL DataFrame. Trình tối ưu hóa \textit{Catalyst Optimizer} tự động áp dụng các quy tắc tối ưu luận lý và vật lý (\textit{predicate pushdown}, \textit{projection pruning}, \textit{join reordering}) trước khi sinh mã bytecode qua động cơ \textit{Tungsten}.
+    \item \textbf{Spark Structured Streaming:} Mô hình hóa luồng dữ liệu như một bảng vô hạn chỉ ghi thêm (\textit{unbounded append-only table}) xử lý theo cơ chế \textit{micro-batch}~\cite{armbrust2018structured}. Hệ thống khai thác các cơ chế cốt lõi:
+    \begin{itemize}
+        \item \textit{Event-time Windowing \& Watermark:} Nhóm sự kiện theo thời điểm phát sinh thực tế (\texttt{ts}) thay vì thời điểm tới hệ thống, sử dụng \textit{Watermark} để giới hạn thời gian chờ dữ liệu đến muộn và giải phóng trạng thái cũ.
+        \item \textit{RocksDB State Store:} Lưu trữ trạng thái tổng hợp có giới hạn bộ nhớ (\texttt{ROCKSDB\_MEMORY\_MB=64}) thay cho JVM heap mặc định, hạn chế tạm dừng Garbage Collection và tràn heap executor.
+        \item \textit{Checkpointing:} Ghi nhật ký offset Kafka và trạng thái trung gian xuống HDFS (\texttt{/checkpoints/...}), cho phép phục hồi truy vấn sau khi pod khởi động lại mà không mất tiến độ.
+    \end{itemize}
+\end{itemize}
+
+\newpage

@@ -1,0 +1,72 @@
+\section*{CHƯƠNG 1. TỔNG QUAN ĐỀ TÀI\\VÀ BÀI TOÁN DỮ LIỆU LỚN}
+\addcontentsline{toc}{section}{\numberline{}CHƯƠNG 1. TỔNG QUAN ĐỀ TÀI VÀ BÀI TOÁN DỮ LIỆU LỚN}
+\setcounter{section}{1}
+\setcounter{subsection}{0}
+\setcounter{figure}{0}
+\setcounter{table}{0}
+\setcounter{equation}{0}
+
+\subsection{Bối cảnh và Lý do chọn đề tài}
+
+Hiện nay, người dùng nghe nhạc trên nhiều nền tảng trực tuyến khác nhau như Spotify, Apple Music, iTunes, YouTube, Zing MP3, đồng thời thể hiện sự quan tâm qua lượt tìm kiếm trên Google Trends. Mỗi nền tảng lại có định dạng dữ liệu, cách tính bảng xếp hạng (BXH), chu kỳ cập nhật và mã định danh bài hát riêng biệt. Bên cạnh đó, lượng bình luận của khán giả (đặc biệt trên YouTube) phát sinh liên tục với ngôn ngữ tự nhiên đa dạng, khiến việc thu thập và tổng hợp thủ công gần như không khả thi~\cite{project-progress-report}.
+
+Đối với bài toán theo dõi và phân tích xu hướng âm nhạc đa nền tảng theo thời gian, các hệ quản trị cơ sở dữ liệu quan hệ truyền thống (RDBMS) và kiến trúc xử lý đơn nút (single-node) bộc lộ nhiều hạn chế căn bản:
+\begin{itemize}
+    \item \textbf{Hạn chế về khả năng mở rộng ngang (Horizontal Scalability):} RDBMS truyền thống chủ yếu mở rộng theo chiều dọc (scale-up). Khi lưu lượng sự kiện nghe, snapshot bảng xếp hạng và bình luận tăng lên hàng triệu bản ghi, việc vừa ghi tốc độ cao vừa truy vấn tổng hợp (aggregation) trên cùng một máy chủ gây nghẽn cổ chai I/O và tràn bộ nhớ (Out-Of-Memory -- OOM).
+    \item \textbf{Độ cứng nhắc của lược đồ (Schema Rigidity):} Dữ liệu thu thập từ nhiều nguồn công khai có cấu trúc biến động liên tục (ví dụ: Spotify embed bổ sung thông tin playlist, Kworb cung cấp lượt stream hằng ngày, iTunes RSS không cung cấp lượt stream). Việc ép toàn bộ dữ liệu thô vào bảng quan hệ chuẩn hóa ngay tại bước nạp (\textit{schema-on-write}) dễ gây mất mát trường mở rộng hoặc làm gián đoạn pipeline khi nguồn thay đổi cấu trúc.
+    \item \textbf{Xung đột giữa tải xử lý luồng và tải phân tích lịch sử:} Nhu cầu nghiệp vụ đòi hỏi đồng thời hai chế độ: cập nhật nhanh dữ liệu mới phục vụ tra cứu tức thời và quét toàn bộ kho dữ liệu lịch sử để chuẩn hóa thực thể (Entity Resolution), làm mượt thống kê theo 34 tỉnh/thành phố và tính toán ma trận tương đồng bài hát.
+\end{itemize}
+
+Từ thực tiễn đó, nhóm chúng em lựa chọn đề tài thuộc \textbf{Định hướng 1 (Direction 1)} của học phần: xây dựng kiến trúc dữ liệu lớn phục vụ thu thập, lưu trữ, xử lý và phân tích xu hướng. Hệ thống sử dụng Apache Kafka, Apache Spark (Structured Streaming và Batch), Hadoop HDFS và Elasticsearch, triển khai trên môi trường phân tán thực tế Google Kubernetes Engine (GKE) gồm 3 máy ảo, ghi nhận 22 Pod chạy song song và 11 PVC. Đây không phải mô hình giả lập một nút bằng Docker Compose.
+\subsection{Đặc trưng dữ liệu lớn của bài toán (Mô hình 5Vs)}
+
+Hệ thống thể hiện rõ cả năm đặc trưng cốt lõi của bài toán Dữ liệu lớn (5Vs) dựa trên tập dữ liệu thực tế thu thập và vận hành trên cụm GKE (ghi nhận tại mốc snapshot ngày 11/11/2026)~\cite{repo-handover}, như tổng hợp tại Bảng~\ref{tab:5vs}.
+
+\clearpage
+\begin{table}[H]
+\centering
+\caption{Phân tích đặc trưng 5Vs của hệ thống}
+\label{tab:5vs}
+\footnotesize
+\renewcommand{\arraystretch}{0.9}
+\begin{tabularx}{\textwidth}{>{\bfseries}L{0.35} L{1.65}}
+\toprule
+Đặc trưng & Biểu hiện thực tế trong hệ thống \\
+\midrule
+Volume \newline (Khối lượng) &
+Cụm HDFS lưu trữ tập dữ liệu gốc (raw Parquet) và các batch view với dung lượng vật lý đã nén khoảng \textbf{4,09 GB} trên 3 DataNode (tổng cấp phát 23,33 GB, hệ số nhân bản là 3) trong giai đoạn vận hành thử nghiệm. Trên Elasticsearch, 21 chỉ mục đang phục vụ \textbf{3.310.445} bản ghi \texttt{music-rt-plays} ($\approx 1{,}2$ GB), \textbf{195.090} bản ghi \texttt{music-insight-raw} (111,4 MB) và \textbf{57.279} bình luận \texttt{music-comments} (38,4 MB), với tổng dung lượng lưu trữ bền vững là 65 GiB qua 11 PVC. Thực tế tầng API phải đặt ngưỡng trần 200.000 bản ghi thô mỗi truy vấn để tránh tràn bộ nhớ (OOM), khẳng định vai trò không thể thay thế của kiến trúc xử lý phân tán trên HDFS khi dữ liệu tích lũy dài hạn. \\
+\addlinespace
+Velocity \newline (Tốc độ) &
+Dữ liệu được nạp liên tục vào hệ thống theo hai luồng tốc độ: (i) luồng sự kiện nghe thời gian thực từ 3 thực thể \texttt{listener-sim} mô phỏng 900 người dùng ảo (mục tiêu $\ge 15$ lượt chọn bài/giây; đo thực tế đạt $\approx 16{,}5$--$16{,}77$ bản ghi/giây tại đầu vào Spark Streaming và thông lượng xử lý đạt 264,53 bản ghi/giây tại tác vụ \texttt{ingest\_raw}); (ii) luồng thu thập định kỳ qua Kubernetes CronJob với tần suất cao: cập nhật BXH mỗi 30 phút, thu thập bình luận mỗi giờ (3 luồng song song), quét playlist và BXH quốc tế mỗi 6 giờ, cùng dữ liệu Google Trends hằng ngày. \\
+\addlinespace
+Variety \newline (Đa dạng) &
+Kết hợp đa dạng các kiểu dữ liệu: dữ liệu bán cấu trúc (JSON từ API Zing MP3, JSON nhúng \texttt{\_\_NEXT\_DATA\_\_} của Spotify, RSS JSON của Apple Music/iTunes, \texttt{youtubei/browse}), dữ liệu cấu trúc bảng HTML (bảng xếp hạng ngày từ Kworb), văn bản phi cấu trúc (bình luận tiếng Việt và đa ngôn ngữ chứa nhiều từ lóng, viết tắt, không dấu, emoji), cùng dữ liệu không gian -- thời gian (ánh xạ 63 tỉnh/thành cũ sang 34 đơn vị hành chính mới theo Nghị quyết 202/2025/QH15, 76 thị trường quốc tế và dữ liệu hình học bản đồ thế giới). \\
+\addlinespace
+Veracity \newline (Độ tin cậy) &
+Dữ liệu nguồn có độ nhiễu cao và thiếu đồng nhất: cùng một bài hát nhưng YouTube ghi tên kênh phân phối (Vie Channel, Yeah1, Vevo) trong khi Apple Music ghi tên nghệ sĩ gốc; xuất hiện nhiều bản hát lại (cover) trùng tên bài hát; một số nguồn thiếu trường chu kỳ thời gian (\texttt{source\_period}); tình trạng tài khoản ảo gửi bình luận lặp lại (spam); và yêu cầu tách bạch nghiêm ngặt dữ liệu thực tế với dữ liệu mô phỏng (\texttt{source="simulator"}). \\
+\addlinespace
+Value \newline (Giá trị) &
+Chuyển hóa dữ liệu thô phân mảnh thành các tri thức phục vụ phân tích thị trường âm nhạc: theo dõi vòng đời và biến động thứ hạng bài hát theo thời gian; đo lường độ phủ của bài hát trong các playlist; trực quan hóa xu hướng nghe nhạc trên bản đồ thế giới; phân tích chủ đề và từ khóa bình luận có đối chiếu trích dẫn gốc; đồng thời cung cấp bảng xếp hạng thị hiếu 34 tỉnh/thành phố và hệ thống gợi ý bài hát tương đồng ở tầng Batch Layer. \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{Mục tiêu và Phạm vi hệ thống}
+
+Trọng tâm của đề tài là kỹ thuật xây dựng và vận hành pipeline dữ liệu lớn, bám sát các bài toán \textit{Trend Analysis} và \textit{Analyze Sentiments/Opinions}. Đề tài không tập trung huấn luyện hay tối ưu mô hình học máy; các thống kê làm mượt Bayes, đồng xuất hiện và lời gọi LLM chỉ là công cụ khai phá tri thức trên dữ liệu đã được thu thập, chuẩn hóa và xử lý.
+
+Hệ thống hướng tới xây dựng một pipeline Dữ liệu lớn hoàn chỉnh theo \textbf{kiến trúc lai (Hybrid / Lambda Architecture)} kết hợp đồng thời \textit{Stream Processing} và \textit{Batch Processing}:
+\begin{itemize}
+    \item \textbf{Tầng Thu thập (Ingestion):} Tự động thu thập BXH, playlist, bình luận YouTube, BXH đa quốc gia và Google Trends qua các CronJob Kubernetes; kết hợp bộ giả lập sự kiện nghe để kiểm chứng tải streaming. Toàn bộ bản ghi được đẩy vào 6 topic Apache Kafka.
+    \item \textbf{Tầng Xử lý Luồng (Speed Layer):} Vận hành 7 truy vấn Apache Spark Structured Streaming đọc song song từ Kafka để ghi kho raw Parquet bất biến lên HDFS, đồng thời đẩy các bảng chỉ mục raw insight, bình luận, lượt nghe theo phút, nhắc tên tỉnh và gợi ý tức thời vào Elasticsearch.
+    \item \textbf{Tầng Xử lý Lô (Batch Layer):} Định kỳ thực hiện tác vụ tổng hợp góc nhìn (mỗi 1 giờ) và tác vụ tính tương đồng bài hát (mỗi 3 giờ) trên toàn bộ Master Dataset HDFS để thực hiện Entity Resolution, tính điểm thịnh hành 34 tỉnh bằng làm mượt Bayes, sinh 9 bảng phân tích vĩ mô (\texttt{music-an-*}) và ma trận tương đồng bài hát (\texttt{music-item-sim})~\cite{repo-hdfs-report}.
+    \item \textbf{Tầng Phục vụ (Serving Layer):} Cung cấp RESTful API (FastAPI) và giao diện web một trang tại \texttt{/} với 4 màn hình chức năng chính: \textit{Thứ hạng bài hát}, \textit{Bài hát trong playlist}, \textit{Bản đồ âm nhạc}, và \textit{Khán giả nói gì?}.
+\end{itemize}
+
+\textbf{Giới hạn phạm vi thực tế:} Hệ thống hiện hành không phát nhạc trực tiếp và không thu thập hành vi nghe thật từ trình phát của người dùng cuối. Các điểm số trên bản đồ quốc tế là điểm thứ hạng tương đối (\textit{ordinal rank score}), không cộng gộp lượt stream Spotify với lượt xem YouTube hay iTunes Store thành tổng lượt nghe. Các luồng mô phỏng nghe, phân tích tỉnh và gợi ý vẫn duy trì hoạt động ở backend như một phần của pipeline Big Data nhưng không hiển thị thành tab riêng trên giao diện hiện tại.
+
+\subsection{Phân công công việc nhóm}
+
+Dự án được thực hiện bởi \textbf{Nhóm 01} gồm 4 thành viên. Chi tiết phân chia theo các module Ingestion, Storage/Schema, Streaming/Infrastructure, Batch Processing và Visualization với tỷ lệ đóng góp đồng đều 25\% mỗi thành viên được trình bày đầy đủ tại phần \textit{Bảng phân công công việc nhóm} ở đầu báo cáo.
+
+\newpage

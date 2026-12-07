@@ -464,3 +464,5 @@ Nguồn dữ liệu → Crawler → Kafka → Spark → HDFS/Elasticsearch → A
 ```
 
 Khi luồng này chạy ổn, các nguồn dữ liệu và phân tích còn lại chỉ là mở rộng trên cùng kiến trúc.
+
+Pipeline cục bộ nằm trong [offline/](offline/README.md). Các thử nghiệm nguồn dữ liệu nằm trong [research/](research/README.md).
