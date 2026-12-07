@@ -7,10 +7,10 @@ APP_FILE=$1
 APP_NAME=$2
 CORES=${3:-2}
 shift $(( $# < 3 ? $# : 3 ))
-PY_FILES=/opt/app/provinces.py,/opt/app/textnorm.py,/opt/app/jobs_common.py
+PY_FILES=/opt/app/textnorm.py,/opt/app/jobs_common.py
 if [[ "$APP_FILE" == batch_insights.py || "$APP_FILE" == qa_retention.py ]]; then
   PY_FILES+=,/opt/app/batch_insight_views.py,/opt/app/insights.py,/opt/app/batch_retention.py
-  for file in batch_insights.py batch_retention.py batch_insight_views.py insights.py jobs_common.py provinces.py textnorm.py; do
+  for file in batch_insights.py batch_retention.py batch_insight_views.py insights.py jobs_common.py textnorm.py; do
     [[ -s "/opt/app/$file" ]] || { echo "Missing Batch dependency: $file" >&2; exit 2; }
   done
   if [[ -n "${BATCH_ARTIFACT_SHA256:-}" ]]; then
@@ -23,7 +23,7 @@ import sys
 root = Path("/opt/app")
 expected = json.loads((root / "batch-checksums.json").read_bytes())
 required = {"submit.sh", "batch_insights.py", "batch_retention.py", "jobs_common.py",
-            "batch_insight_views.py", "insights.py", "provinces.py", "textnorm.py"}
+            "batch_insight_views.py", "insights.py", "textnorm.py"}
 if set(expected) != required:
     raise SystemExit("Batch checksum manifest is missing required files")
 fingerprint = sha256(json.dumps(expected, sort_keys=True, separators=(",", ":")).encode()).hexdigest()

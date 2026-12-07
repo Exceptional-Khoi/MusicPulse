@@ -28,13 +28,24 @@ class Data:
         return [self.chart(t,i,len(tracks),day,country,**extra) for i,t in enumerate(tracks,1)]
 
     def event(self,identifier,action='play',track=None,**extra):
-        row={'event_id':self.prefix+'-'+identifier,'user_id':self.prefix+'-user','province_code':'ha-noi',
+        row={'event_id':self.prefix+'-'+identifier,'user_id':self.prefix+'-user',
              'track_key':track or self.track(),'title':'QA Đêm 🎵','artists':['QA Artist'],'genre':'Pop',
              'source':'web','action':action,'ts_ms':self.now,'duration_ms':None,'listen_ms':None}
         row.update(extra);return row
 
     def messages(self,records,topic='music.charts',**extra):
         return [{'topic':topic,'key':r.get('track_key',self.prefix),'record':r,**extra} for r in records]
+
+    def comment(self, suffix='comment', **extra):
+        row = {
+            'record_type': 'comment', 'source': 'youtube', 'video_id': self.track('video'),
+            'track_key': self.track(), 'title': 'QA comment ' + self.prefix,
+            'comment_id': self.track(suffix), 'comment_sort': 'recent', 'published_ms': self.now,
+            'crawled_ms': self.now, 'text': 'QA music comment', 'like_count': 0, 'is_reply': False,
+            'author_hash': self.track('synthetic-author'),
+        }
+        row.update(extra)
+        return row
 
     def publish(self,records,topic='music.charts',**extra):return self.stack.publish(self.messages(records,topic,**extra))
 
@@ -46,13 +57,3 @@ class Data:
         result=poll(lambda:self.insights(feature,**params),lambda r:r['status']==200 and predicate(r['body']),
                     timeout=150,interval=3,guard=self.stack.guard)
         self.stack.trace('api','PASS',result);return result['body']
-
-    def seed_catalog(self,track=None):
-        track=track or self.track()
-        row={'track_key':track,'title':'QA metadata '+self.prefix,'artists':['QA Artist'],'genre':'Pop',
-             'duration_s':200,'qa_test_run_id':self.stack.run_id}
-        result=self.stack.http('/music-tracks/_doc/'+urllib.parse.quote(track,safe='')+'?refresh=true',method='PUT',body=row,service='elasticsearch')
-        assert result['status'] in (200,201)
-        self.stack.trace('catalog_precondition','SEEDED',{'index':'music-tracks','id':track,'body':row,
-                         'note':'Controlled metadata precondition, not proof of crawler-to-batch catalog'})
-        return track

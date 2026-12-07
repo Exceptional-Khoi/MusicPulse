@@ -7,7 +7,7 @@ import json
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-BASE_FILES = ('submit.sh', 'speed_layer.py', 'jobs_common.py', 'provinces.py', 'textnorm.py')
+BASE_FILES = ('submit.sh', 'speed_layer.py', 'jobs_common.py', 'textnorm.py')
 CONF = {
     'spark.ui.retainedJobs': 100,
     'spark.ui.retainedStages': 200,
@@ -21,7 +21,7 @@ import sys
 
 root = Path(__file__).resolve().parent
 hashes = json.loads((root / 'streaming-checksums.json').read_bytes())
-required = {'submit.sh', 'speed_layer.py', 'jobs_common.py', 'provinces.py', 'textnorm.py',
+required = {'submit.sh', 'speed_layer.py', 'jobs_common.py', 'textnorm.py',
             'driver_telemetry.py', 'verify_streaming_bundle.py'}
 if set(hashes) != required:
     raise SystemExit('Streaming checksum manifest has an invalid file set')

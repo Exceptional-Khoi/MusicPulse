@@ -14,22 +14,19 @@ Mã test nằm trong `tests/adversarial/`. Mặc định source là root reposit
 
 | Nhóm | Vai trò và trạng thái thực tế | Input → output | Dependency / điểm rủi ro |
 |---|---|---|---|
-| `serving/insights.py` | Logic hiện hành cho 4 chức năng | raw dict có record_type, platform_id, source_period, timestamp → kết quả JSON | Tính đầy đủ snapshot, phân biệt kỳ nguồn/crawl, dedup, validation số, namespace ID |
-| `serving/api.py` | FastAPI archive/ES; ba insight và API bình luận | HTTP → JSON | Validation, ES scroll/cleanup, dependency timeout, memory cap; `/api/listen` hiện phải 404 |
+| `serving/insights.py` | Phân tích thứ hạng, playlist và bản đồ | raw dict có record_type, platform_id, source_period, timestamp → kết quả JSON | Độ đầy đủ snapshot, phân biệt kỳ nguồn và lúc crawl, khử trùng, kiểm tra số và ID |
+| `serving/api.py` | FastAPI với backend archive, ES raw và materialized | HTTP → JSON | Validation, phân trang ES, timeout, giới hạn bộ nhớ và các route đã gỡ trả 404 |
+| `serving/comment_topics.py` | Chọn mẫu bình luận và tạo báo cáo | Bình luận theo bài → từ khóa, chủ đề và trích đoạn | Ngày công bố, báo cáo lưu đệm, hạn mức AI và lỗi từ dịch vụ mô hình |
 | `serving/static/insights.*` | Dashboard duy nhất trên main | API JSON → DOM và form thao tác | XSS, trạng thái lỗi, kết quả rỗng, stale request; dùng textContent |
-| API compatibility | `/api/provinces`, trending, recommend và nhiều JSON route cũ vẫn tồn tại | ES batch/realtime → JSON | Không suy ra tất cả API cũ đã xóa chỉ vì dashboard cũ bị gỡ; `/legacy` và static cũ phải 404 |
+| API vận hành | Bảng xếp hạng realtime và theo dõi Spark | ES realtime → JSON | Trạng thái dịch vụ và tiến độ xử lý |
 | `crawler/common.py` | Session retry, record builders và sinks hiện hành | HTTP/record → Kafka, stdout hoặc JSONL | Timeout, dữ liệu thiếu, async delivery failure, serialization, tên file topic |
-| `crawler/src_*` | Apple, Spotify/Kworb, Zing, YouTube, Trends | HTTP JSON/HTML → chart/playlist/comment/trends records | Schema drift, rate-limit, period metadata, malformed HTML, pagination |
+| `crawler/src_*` | Apple, Spotify/Kworb, Zing, YouTube | HTTP JSON/HTML → chart, playlist và bình luận | Schema drift, rate-limit, period metadata, malformed HTML, pagination |
 | `crawler/run_crawler.py` | Entrypoint CronJob và isolation theo nguồn | job/sources/env → sink + exit code | Partial success/strict mode; empty source; lỗi sink |
 | `crawler/simulator.py` | Tạo events giả lập | Catalog + cấu hình → music.events | Phải tách source simulator khỏi web; không phải người nghe thật |
-| `scripts/source-surveys/survey_*.py` | Công cụ thăm dò nguồn chạy thủ công | Nhiều endpoint thử → bằng chứng thăm dò | Inventory đầy đủ nhưng không bao phủ mọi nhánh survey trong chiến dịch |
-| `pipeline/` | Phân tích cục bộ và kiểm thử với JSONL do người chạy cung cấp | JSONL → định danh bài chuẩn và ước lượng theo tỉnh | Gộp nhầm thực thể, ghi đè và phụ thuộc thứ tự |
-| `shared/textnorm.py` | Chuẩn hóa/key/phân tỉnh dùng bởi crawler, Spark, API | Unicode/title/artists/comment → key/mentions | Latin-only slug, version distinctions, artist splitting, false-positive địa phương |
-| `shared/provinces.py` | Danh mục tỉnh/alias | Tên/alias → province_code | Giao thoa tên bài và địa danh |
-| `spark/speed_layer.py` | Streaming; main có insight_raw ngoài 5 query cũ | Kafka → HDFS raw, ES raw/realtime/recommendations | Stateful foreachBatch, checkpoint, watermark, raw volume, replay |
-| `spark/jobs_common.py` | Schemas, ES writer, versioned view helpers | DataFrame/raw/view → HDFS/ES | Partial failure, idempotent ID config, non-atomic publication, cleanup race |
-| `spark/batch_*` | Batch view/similarity | HDFS → versioned view và ES | Không chứng minh thuật toán Spark thực chỉ bằng mock; cần Spark runtime |
-| `schemas/` | Hai **ví dụ JSON**, không phải JSON Schema machine-validating | Legacy user_event/canonical_track examples | Không lấy ví dụ `play|like|skip` làm một action thật; schema không đồng nhất với Kafka events |
+| `shared/textnorm.py` | Chuẩn hóa khóa bài và thể loại cho crawler, Spark và API | Unicode, tên bài và nghệ sĩ → khóa và thể loại | Latin-only slug, version distinctions, artist splitting |
+| `spark/speed_layer.py` | Raw ingest, raw insight, BXH realtime và mẫu bình luận | Kafka → HDFS raw và Elasticsearch | Checkpoint, raw volume, replay |
+| `spark/jobs_common.py` | Schema và hàm ghi dữ liệu chung | DataFrame → HDFS/ES | Lỗi ghi một phần và ID ổn định khi xử lý lại |
+| `spark/batch_insights.py`, `spark/batch_retention.py` | Dựng, công bố và quản lý lịch sử dashboard | HDFS → bản dữ liệu có phiên bản và alias Elasticsearch | Kiểm tra stage, publish, rollback và retention trong môi trường có Spark |
 | `k8s/`, scripts | Standard Kubernetes deployment, code qua ConfigMap | YAML/Bash → cluster | Namespace/reference, probes, resources, injected env ports, LF, dependency order |
 | CI | pytest, compileall, bash -n | Push/PR → checks | Tài liệu đã thừa nhận YAML parse không phải API schema; campaign bổ sung offline schema validation |
 
@@ -38,9 +35,9 @@ Tài liệu 07 giữ thiết kế ý tưởng ban đầu và được gắn nhã
 ## Oracle và bất biến
 
 - **Vòng đời:** 3 kỳ nguồn được quan sát mới đủ luật tăng/giảm; stable có biên độ ≤3. Chỉ snapshot đủ hạng, đủ ID mới là bằng chứng rời BXH. Không dùng ngày crawl để chế tạo kỳ nguồn.
-- **Playlist:** chỉ editorial đã xác nhận; playlist ID riêng biệt; score tính độc lập bằng `math.fsum(1/log2(p+1))`; cùng nguồn, cùng chart family ở mốc 1/3/7 ngày. Không suy diễn nhân quả.
-- **Country:** oracle dùng tập Python độc lập với implementation: giao/hợp, top N, full-chart denominator, hạng chuẩn hóa. Missing không là zero. Stream share hợp lệ phải finite và trong [0,1].
-- **Feedback:** reference counter theo event_id, action, source; skip/(play+skip), like-only không có mẫu số. Timestamp kiểm tra ở mốc cố định và UTC+7, không dùng wall-clock để tạo expected value.
+- **Playlist:** đếm membership theo nguồn và playlist ID, kể cả playlist chưa phân loại và bản sao BXH. Kiểm tra khử trùng và đường dẫn playlist.
+- **Bản đồ:** tính độc lập điểm từ thứ hạng và kích thước BXH, trung bình theo nguồn và ngày có dữ liệu. Kiểm tra bài dẫn đầu và điểm khi đảo hoặc lặp dữ liệu.
+- **Bình luận:** đối chiếu mẫu theo bài và ngày công bố. Chủ đề và từ khóa cần bằng chứng trích từ mẫu. Kiểm tra báo cáo, cache và lỗi thiếu cấu hình AI.
 - **HTTP:** TestClient chạy handler ASGI thật. Dependency HTTP có MockTransport ở test offline; không mock cả handler. Test limit vẫn decode thật từng raw record, chỉ thay bước phân tích sau read-limit để cô lập hợp đồng phân trang.
 - **State/ES helper:** compile/call function AST thực với doubles, ghi rõ unit contract. Không gắn nhãn Spark integration hay exactly-once cho kết quả này.
 - **Kubernetes:** parsing/reference và OpenAPI schema là hai mức khác nhau. Không gọi apply/delete, không chạy script fault tolerance lên GKE.
@@ -48,19 +45,11 @@ Tài liệu 07 giữ thiết kế ý tưởng ban đầu và được gắn nhã
 
 ## Kỹ thuật đối kháng
 
-Test cố định gồm equivalence partitions, biên, decision tables và state transitions. Hypothesis sinh tối đa 900 ví dụ cho 5 thuộc tính (200+150+200+150+200; shrinking có thể chạy thêm), dùng seed được lưu và không phụ thuộc archive ngoài Git. Function-scoped fixtures trong property tests chỉ trả module stateless hoặc đường dẫn; health-check fixture được tắt có chủ đích, không che side effect.
+Test cố định gồm equivalence partitions, biên, decision tables và state transitions. Hypothesis kiểm tra các thuộc tính như bất biến khi lặp BXH và chuẩn hóa Unicode tương đương. Function-scoped fixture của các test này chỉ trả module không giữ trạng thái hoặc đường dẫn.
 
 Metamorphic tests kiểm tra duplicate replay, đảo thứ tự, canonical Unicode và không mutate input. Differential tests tự tính công thức. Faults được tiêm vào HTTP, Kafka producer double, ES writer và filesystem. Concurrency dùng ThreadPoolExecutor cùng Event với deadline; không sleep để đoán thứ tự. Network ngoài loopback bị chặn trong offline tests.
 
 Browser security test chạy DOM/JS thật, nhưng mọi HTTP route được fulfill bằng fixture. Đây là kiểm thử giao diện với backend giả, không phải E2E hệ dịch vụ. Không gửi fixture tới API đang port-forward trên máy.
-
-## Các trường hợp cần quyết định yêu cầu trước khi gọi là bug
-
-- `B06`: record hiện hành không bắt buộc `playlist_size`; yêu cầu kiểm tra vị trí vượt declared size cần chốt schema.
-- `D03`: conflict cùng event_id nhưng khác payload/source chưa có chính sách first-wins/reject/latest; tính bất biến thứ tự là tiêu chí mong muốn, chưa có quy tắc tie-break chính thức.
-- Một số khác biệt metadata ở resolver legacy có thể cần chính sách lựa chọn ID mới nhất/best rank; không thổi số fail thành số bug độc lập.
-
-Các test này được giữ và báo riêng nếu fail; không sửa expected chỉ để suite xanh. Những input rõ ràng vi phạm dữ liệu được phân loại là data-contract/quality gap nếu boundary không hề cam kết nhận loại đó, thay vì gọi mọi exception là lỗi nghiệp vụ Critical.
 
 ## Môi trường và integration
 
@@ -72,8 +61,8 @@ Fault semantics cần cluster: kiểm soát input UUID, checkpoint/offset trư�
 
 ## Coverage, mutation, lặp lại và bằng chứng
 
-Đo statement/branch coverage trên các nhóm source còn trong repo (`serving`, `crawler`, `pipeline`, `shared` và `spark`), kể cả file không import. Ghi rõ phép đo dùng dependency giả lập hay dịch vụ thật.
+Đo statement/branch coverage trên các nhóm source còn trong repo (`serving`, `crawler`, `shared` và `spark`), kể cả file không import. Ghi rõ phép đo dùng dependency giả lập hay dịch vụ thật.
 
-Mutation giới hạn 5 thay đổi in-memory ở công thức/hướng so sánh; chỉ dùng test baseline đã pass, lưu kết quả từng subprocess. Không sửa source production để tạo mutant. Kết quả không phải mutation score toàn repo.
+Fixture mutation có thể đảo điều kiện tăng hạng trong bộ nhớ qua `QA_MUTANT=lifecycle_direction`. Chạy với test vòng đời tương ứng và ghi lại kết quả subprocess.
 
 Chạy baseline, các nhóm test mới, full suite, rồi lặp subset quan trọng bằng seed khác và đảo thứ tự node IDs. Artifact lưu nodeid/ID, input parametrized, expected, traceback, elapsed và JSON report. Hash source trước/sau phải khớp. Unique bug được dedup theo root cause, không theo số param fail; lỗi test, environment và yêu cầu chưa rõ có mục riêng.

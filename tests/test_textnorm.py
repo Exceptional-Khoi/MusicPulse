@@ -4,31 +4,9 @@ import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "shared"))
 
-from provinces import OLD_PROVINCES, PROVINCE_BY_CODE, PROVINCES, PROVINCE_CODES  # noqa: E402
-from textnorm import (clean_channel_name, clean_title, clean_video_title, find_province_mentions,  # noqa: E402
-                      genre_bucket, genre_hint_from_playlist, match_provinces, parse_count, split_artists,
+from textnorm import (clean_channel_name, clean_title, clean_video_title,  # noqa: E402
+                      genre_bucket, genre_hint_from_playlist, parse_count, split_artists,
                       track_key)
-
-# 63 mã tỉnh cũ mà Google Trends trả về (lấy từ response thật ngày 27/09/2026)
-GOOGLE_TRENDS_ISO = """VN-22 VN-HN VN-DN VN-SG VN-41 VN-01 VN-07 VN-09 VN-13 VN-14 VN-18 VN-20 VN-21 VN-05 VN-23 VN-24
-VN-25 VN-26 VN-27 VN-28 VN-29 VN-30 VN-31 VN-32 VN-33 VN-34 VN-35 VN-36 VN-37 VN-39 VN-40 VN-04 VN-43 VN-44 VN-45 VN-46
-VN-47 VN-49 VN-50 VN-51 VN-52 VN-53 VN-54 VN-55 VN-56 VN-57 VN-58 VN-59 VN-61 VN-63 VN-66 VN-67 VN-68 VN-69 VN-70 VN-71
-VN-72 VN-73 VN-CT VN-03 VN-02 VN-HP VN-06""".split()
-
-
-def test_34_provinces():
-    assert len(PROVINCES) == 34
-    assert len(set(PROVINCE_CODES)) == 34
-
-
-def test_old_provinces_cover_google_trends():
-    assert len(OLD_PROVINCES) == 63
-    assert {o[0] for o in OLD_PROVINCES} == set(GOOGLE_TRENDS_ISO)
-    assert all(o[2] in PROVINCE_BY_CODE for o in OLD_PROVINCES)
-    assert {o[2] for o in OLD_PROVINCES} == set(PROVINCE_CODES)       # tỉnh mới nào cũng có tỉnh cũ
-    for p in PROVINCES:                                                # dân số tỉnh mới = tổng tỉnh cũ
-        assert abs(sum(o[3] for o in OLD_PROVINCES if o[2] == p["code"]) - p["population"]) < 0.02, p["code"]
-
 
 def test_track_key_cross_platform():
     # Spotify embed / Apple RSS / YouTube chart cùng 1 bài
@@ -66,60 +44,6 @@ def test_youtube_video_titles():
                              ["Nguyễn Đình Vũ"]) == "LƯU NIÊN"
     assert clean_channel_name("DatG Music") == "DatG"
     assert clean_channel_name("Hoàng K Official") == "Hoàng K"
-
-
-def test_match_provinces_accented():
-    assert match_provinces("Ai nghe từ Nghệ An điểm danh nào") == ["nghe-an"]
-    assert set(match_provinces("Trà Vinh với An Giang có mặt!!")) == {"vinh-long", "an-giang"}
-    assert match_provinces("Sài Gòn mưa quá nghe bài này chill ghê") == ["ho-chi-minh"]
-    assert match_provinces("Thanh Hoá quê mình") == ["thanh-hoa"]  # dấu đặt kiểu cũ
-    assert match_provinces("Mình ở Bình Dương nè") == ["ho-chi-minh"]  # tỉnh cũ -> tỉnh mới
-    assert match_provinces("hà nội mùa thu") == ["ha-noi"]
-
-
-def test_match_provinces_no_false_positive():
-    assert match_provinces("nghe an yên quá") == []        # 'nghe an' không dấu dễ nhầm
-    assert match_provinces("Nghe an nhiên lắm") == []
-    assert match_provinces("bài này đa năng thật") == []    # đa năng != Đà Nẵng
-    assert match_provinces("Bác Hồ Chí Minh vĩ đại") == []  # tên Bác, không phải TP
-    assert match_provinces("hai phòng karaoke") == []       # 'hai phòng' = 2 phòng
-    assert match_provinces("ở lòng an nhiên") == []
-
-
-def test_mention_kinds():
-    assert find_province_mentions("Ai ở Nghệ An điểm danh nào") == [("nghe-an", "self")]
-    assert find_province_mentions("quê mình Trà Vinh nè") == [("vinh-long", "self")]
-    assert find_province_mentions("Sài Gòn đâu rồi") == [("ho-chi-minh", "self")]
-    assert find_province_mentions("dân Hải Phòng có ai không") == [("hai-phong", "self")]
-    assert find_province_mentions("minh o can tho") == [("can-tho", "self")]
-    assert find_province_mentions("Hà Nội mùa thu đẹp quá") == [("ha-noi", "mention")]
-    assert find_province_mentions("PMC đc tỉnh Trà Vinh ghi nhận") == [("vinh-long", "mention")]
-    # các câu thật từ bình luận YouTube
-    assert find_province_mentions("làm mình nhớ quê quá quê mình càng long trà vinh") == [("vinh-long", "self")]
-    assert find_province_mentions("co an giang luon") == [("an-giang", "self")]
-    assert find_province_mentions("thật ấy chớ dân Thanh Hóa chúng mình nhảy cảm thật") == [("thanh-hoa", "self")]
-    assert find_province_mentions("anh ở thanh hóa à, chỗ a có nhiều rau má") == [("thanh-hoa", "mention")]
-    assert find_province_mentions("Bạn này hát ở Hà Tĩnh thấy hát hay quá") == [("ha-tinh", "mention")]
-    assert find_province_mentions("giống hồ đá ở đồng nai quá") == [("dong-nai", "mention")]
-    assert find_province_mentions("Hà Nội luôn đẹp") == [("ha-noi", "mention")]
-
-
-def test_mention_filters():
-    # bài hát VỀ Sài Gòn -> nhắc Sài Gòn không nói lên người nghe ở đâu
-    assert find_province_mentions("Nghe bài này nhớ Sài Gòn ghê", title="Sài Gòn Đau Lòng Quá") == []
-    # credit / nơi quay MV
-    assert find_province_mentions("Credit: Director X, location quay tại Đà Lạt") == []
-    # dán lời bài hát (nhiều dòng)
-    lyrics = chr(10).join(["Hà Nội mùa thu", "cây cơm nguội vàng", "cây bàng lá đỏ", "nằm kề bên nhau", "phố xưa nhà cổ"])
-    assert find_province_mentions(lyrics) == []
-
-
-def test_match_provinces_unaccented():
-    assert match_provinces("ai o can tho ko") == ["can-tho"]
-    assert match_provinces("sg dem nay mua") == ["ho-chi-minh"]
-    assert match_provinces("minh o ha noi") == ["ha-noi"]
-    assert match_provinces("minh o da lat") == ["lam-dong"]
-    assert match_provinces("nghe an yen") == []
 
 
 def test_genre_bucket():

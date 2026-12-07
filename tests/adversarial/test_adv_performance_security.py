@@ -7,7 +7,7 @@ import tracemalloc
 
 import pytest
 
-from .support import case, chart, full_chart, event
+from .support import case, chart, full_chart
 
 
 @case('J03','Measured analysis scaling preserves valid results',technique='performance/stress',
@@ -31,8 +31,11 @@ def test_analysis_scaling(model,count,tmp_path):
 @case('J05','Repeated analyses remain semantically stable and do not mutate inputs',technique='repeatability/metamorphic',expected='Same output for 20 invocations; input unchanged')
 def test_repeated_analysis(model):
     rows=full_chart(['a','b'])+full_chart(['b','c'],'TH')
-    before=json.dumps(rows,sort_keys=True);expected=model.compare_country_tastes(rows,['VN','TH'],top_n=2)
-    for _ in range(20):assert model.compare_country_tastes(rows,['VN','TH'],top_n=2)==expected
+    before=json.dumps(rows,sort_keys=True)
+    expected=model.analyze(rows,'countries',days=1,as_of='2026-10-01',countries=['VN','TH'])
+    assert {item['country'] for item in expected['items']} == {'VN', 'TH'}
+    for _ in range(20):
+        assert model.analyze(rows,'countries',days=1,as_of='2026-10-01',countries=['VN','TH'])==expected
     assert json.dumps(rows,sort_keys=True)==before
 
 

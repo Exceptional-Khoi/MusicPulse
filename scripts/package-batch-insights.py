@@ -12,7 +12,7 @@ import yaml
 ROOT = Path(__file__).resolve().parents[1]
 FILES = ('spark/submit.sh', 'spark/batch_insights.py', 'spark/batch_retention.py',
          'spark/jobs_common.py', 'shared/batch_insight_views.py', 'serving/insights.py',
-         'shared/provinces.py', 'shared/textnorm.py')
+         'shared/textnorm.py')
 LABEL = re.compile(r'[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?')
 
 

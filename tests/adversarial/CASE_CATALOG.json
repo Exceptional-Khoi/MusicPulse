@@ -83,138 +83,6 @@
     "function": "test_epoch_zero"
   },
   {
-    "technique": "differential",
-    "inputs": "Independent playlists positions 1,2,8 with lags 1/3/7",
-    "expected": "Sum 1/log2(position+1), rank_before-rank_after",
-    "id": "B01",
-    "requirement": "Playlist placement formula uses logarithmic positions",
-    "file": "tests/adversarial/test_adv_analytics.py",
-    "function": "test_playlist_formula"
-  },
-  {
-    "technique": "decision-table",
-    "expected": "Mirrors/unknown excluded; editorial counted",
-    "id": "B02",
-    "requirement": "Only verified editorial playlists enter exposure statistics",
-    "file": "tests/adversarial/test_adv_analytics.py",
-    "function": "test_playlist_classification"
-  },
-  {
-    "technique": "boundary",
-    "expected": "Zero editorial exposures for invalid position",
-    "id": "B03",
-    "requirement": "Invalid positions are excluded",
-    "file": "tests/adversarial/test_adv_analytics.py",
-    "function": "test_playlist_invalid_position"
-  },
-  {
-    "technique": "metamorphic",
-    "expected": "Same independent score and counts",
-    "id": "B04",
-    "requirement": "Duplicate playlist rows do not multiply exposure",
-    "file": "tests/adversarial/test_adv_analytics.py",
-    "function": "test_playlist_dedup_and_genre"
-  },
-  {
-    "technique": "decision-table",
-    "expected": "No observation for missing lag or another source",
-    "id": "B05",
-    "requirement": "No future observation or cross-platform pairing is invented",
-    "file": "tests/adversarial/test_adv_analytics.py",
-    "function": "test_playlist_missing_or_different_platform"
-  },
-  {
-    "technique": "boundary",
-    "inputs": "position=5, playlist_size=2",
-    "expected": "Rejected or excluded",
-    "risk": "Out-of-range exposure",
-    "id": "B06",
-    "requirement": "Positions outside a declared playlist size cannot contribute",
-    "file": "tests/adversarial/test_adv_analytics.py",
-    "function": "test_playlist_declared_size"
-  },
-  {
-    "technique": "differential",
-    "priority": "P0",
-    "expected": "Exact set intersection/union; full-chart denominator",
-    "id": "C01",
-    "requirement": "Jaccard, rank score and shares agree with an independent set oracle",
-    "file": "tests/adversarial/test_adv_analytics.py",
-    "function": "test_country_reference"
-  },
-  {
-    "technique": "decision-table",
-    "expected": "No result for missing period, weekly chart, duplicate or missing ranks",
-    "id": "C02",
-    "requirement": "Countries are compared only at a common complete daily period",
-    "file": "tests/adversarial/test_adv_analytics.py",
-    "function": "test_country_invalid_chart"
-  },
-  {
-    "technique": "boundary",
-    "inputs": "One stream=100, another stream missing",
-    "expected": "Unknown share or explicit rejection",
-    "risk": "Inflated share with incomplete denominator",
-    "id": "C03",
-    "requirement": "Missing streams are not silently imputed as zero",
-    "file": "tests/adversarial/test_adv_analytics.py",
-    "function": "test_missing_stream_denominator"
-  },
-  {
-    "technique": "boundary",
-    "inputs": "Negative, infinity or NaN stream metric",
-    "expected": "Controlled rejection or no invalid share",
-    "id": "C04",
-    "requirement": "Valid shares are finite and within [0,1]",
-    "file": "tests/adversarial/test_adv_analytics.py",
-    "function": "test_invalid_streams"
-  },
-  {
-    "technique": "decision-table",
-    "inputs": "VN daily track chart versus TH daily viral chart",
-    "expected": "Refuse mixed chart families",
-    "risk": "Invalid cross-market comparison",
-    "id": "C05",
-    "requirement": "Countries must use compatible chart families",
-    "file": "tests/adversarial/test_adv_analytics.py",
-    "function": "test_country_chart_family"
-  },
-  {
-    "technique": "boundary",
-    "expected": "Zero share preserved; oversize top N empty",
-    "id": "C06",
-    "requirement": "Zero stream is distinct from missing; top N cannot exceed chart",
-    "file": "tests/adversarial/test_adv_analytics.py",
-    "function": "test_country_zero_and_top_n"
-  },
-  {
-    "technique": "differential",
-    "priority": "P0",
-    "expected": "skip/(play+skip), null for like-only",
-    "id": "D01",
-    "requirement": "Feedback rates count actions and distinct event IDs, not duration",
-    "file": "tests/adversarial/test_adv_analytics.py",
-    "function": "test_feedback_reference"
-  },
-  {
-    "technique": "equivalence",
-    "expected": "Only selected source counted, missing ID dropped, UTC+7 hour",
-    "id": "D02",
-    "requirement": "Source separation, missing IDs, grouping and VN midnight boundaries",
-    "file": "tests/adversarial/test_adv_analytics.py",
-    "function": "test_feedback_groups_sources"
-  },
-  {
-    "technique": "metamorphic",
-    "inputs": "Conflicting duplicate same ID: web play vs simulator skip",
-    "expected": "Deterministic resolution or explicit rejection",
-    "risk": "Replay order changes source attribution",
-    "id": "D03",
-    "requirement": "Duplicate IDs do not make semantic results depend on arrival order",
-    "file": "tests/adversarial/test_adv_analytics.py",
-    "function": "test_conflicting_duplicate_order"
-  },
-  {
     "technique": "boundary",
     "expected": "Inclusive lower and exclusive upper UTC boundaries",
     "id": "D04",
@@ -234,17 +102,19 @@
     "technique": "HTTP/partition",
     "expected": "HTTP 200, items list, archive metadata",
     "id": "G01",
-    "requirement": "All four insight routes return typed empty results",
+    "requirement": "Chart insight routes return typed empty results",
     "file": "tests/adversarial/test_adv_api.py",
-    "function": "test_empty_routes"
+    "function": "test_empty_routes",
+    "inputs": "Lifecycle, playlist and country endpoints in archive mode"
   },
   {
     "technique": "HTTP/boundary",
-    "expected": "Invalid values return 400 or 422, valid boundaries 200",
+    "expected": "HTTP 200 for valid values, HTTP 400 for invalid countries or dates, HTTP 422 for range violations",
     "id": "G02",
     "requirement": "Query parameter boundaries are enforced before dependencies",
     "file": "tests/adversarial/test_adv_api.py",
-    "function": "test_query_validation"
+    "function": "test_query_validation",
+    "inputs": "Query boundaries for days and top_n, valid country lists including duplicates, invalid country codes and invalid calendar dates"
   },
   {
     "technique": "HTTP/fuzz",
@@ -319,73 +189,22 @@
     "function": "test_unknown_backend"
   },
   {
-    "technique": "HTTP/boundary",
-    "priority": "P0",
-    "expected": "Reject blank or >100 chars without sending Kafka",
-    "id": "D06",
-    "requirement": "User ID constraints are consistent across archive and Kafka modes",
-    "file": "tests/adversarial/test_adv_api.py",
-    "function": "test_listen_user_validation"
-  },
-  {
-    "technique": "HTTP/partition",
-    "priority": "P0",
-    "expected": "400 or 404 and no Kafka send",
-    "id": "D07",
-    "requirement": "Unknown tracks are rejected when lookup succeeds with not-found",
-    "file": "tests/adversarial/test_adv_api.py",
-    "function": "test_unknown_track"
-  },
-  {
-    "technique": "HTTP/decision-table",
-    "priority": "P0",
-    "expected": "listen_ms missing or null for unmeasured web action",
-    "risk": "Fabricated evidence of listening",
-    "id": "D08",
-    "requirement": "Clicking play/skip never fabricates measured playback duration",
-    "file": "tests/adversarial/test_adv_api.py",
-    "function": "test_click_is_not_playback_measurement"
-  },
-  {
-    "technique": "HTTP/partition",
-    "expected": "400 invalid enum, 200 valid Unicode",
-    "id": "D09",
-    "requirement": "Invalid province/action is rejected; Unicode IDs are accepted",
-    "file": "tests/adversarial/test_adv_api.py",
-    "function": "test_listen_enums_unicode"
-  },
-  {
-    "technique": "HTTP/fault-injection",
-    "priority": "P0",
-    "expected": "503, no local event file",
-    "id": "D10",
-    "requirement": "Kafka unavailable returns 503 without writing archive",
-    "file": "tests/adversarial/test_adv_api.py",
-    "function": "test_listen_kafka_failure"
-  },
-  {
-    "technique": "HTTP/concurrency",
-    "expected": "32 successes, 32 valid unique event IDs, no lost append",
-    "id": "D11",
-    "requirement": "Concurrent archive requests preserve complete unique JSON lines",
-    "file": "tests/adversarial/test_adv_api.py",
-    "function": "test_concurrent_archive_append"
-  },
-  {
     "technique": "HTTP/route-inventory",
     "expected": "HTTP 200 under empty ES; genuine removed routes 404",
     "id": "G11",
     "requirement": "Compatibility endpoints remain discoverable and return stable empty structures",
     "file": "tests/adversarial/test_adv_api.py",
-    "function": "test_endpoint_inventory"
+    "function": "test_endpoint_inventory",
+    "inputs": "Chart inventory, chart by ID and Streaming metrics in ES mode"
   },
   {
     "technique": "HTTP/security",
-    "expected": "404, no application file bytes",
+    "expected": "HTTP 404 for each route or asset in the test",
     "id": "G12",
     "requirement": "Removed dashboard and path traversal routes cannot expose files",
     "file": "tests/adversarial/test_adv_api.py",
-    "function": "test_removed_and_traversal"
+    "function": "test_removed_and_traversal",
+    "inputs": "Removed dashboard routes and blocked static file access"
   },
   {
     "technique": "HTTP/fuzz",
@@ -402,12 +221,13 @@
     "id": "G14",
     "requirement": "Legacy numeric pagination limits reject negative sizes",
     "file": "tests/adversarial/test_adv_api.py",
-    "function": "test_legacy_lower_bounds"
+    "function": "test_legacy_lower_bounds",
+    "inputs": "Negative limit on chart detail and negative minutes on Streaming metrics"
   },
   {
     "technique": "mocked HTTP/fault-injection",
     "priority": "P0",
-    "inputs": "Apple/Spotify/Zing/YouTube/Trends × 401/403/404/429/500/502/503/timeout/reset/DNS",
+    "inputs": "Apple/Spotify/Zing/YouTube × 401/403/404/429/500/502/503/timeout/reset/DNS",
     "expected": "Exception or empty output, never data",
     "environment": "mocked HTTP only",
     "id": "E01",
@@ -483,14 +303,6 @@
     "function": "test_comment_repeated_page"
   },
   {
-    "technique": "fault-injection/state-transition",
-    "expected": "Four attempts, delays 60/120/180/240, then RuntimeError",
-    "id": "E10",
-    "requirement": "429 backoff is bounded and honors increasing delays without real waiting",
-    "file": "tests/adversarial/test_adv_crawlers.py",
-    "function": "test_trends_backoff"
-  },
-  {
     "technique": "mocked producer/fault-injection",
     "expected": "Count error and flush/close; never claim transport E2E",
     "id": "E11",
@@ -517,16 +329,6 @@
     "function": "test_jsonl_path_traversal"
   },
   {
-    "technique": "legacy/fault-injection",
-    "priority": "P1",
-    "inputs": "Legacy Apple CLI network failure with no API key",
-    "expected": "Synthetic provenance or nonzero failure; never ordinary apple_music records",
-    "id": "E13",
-    "requirement": "Legacy fallback records must identify themselves as synthetic",
-    "file": "tests/adversarial/test_adv_crawlers.py",
-    "function": "test_legacy_fallback_provenance"
-  },
-  {
     "technique": "regression/state-transition",
     "priority": "P0",
     "expected": "No false left_chart; one source period per recrawl",
@@ -536,22 +338,6 @@
     "function": "test_latest_partial_recrawl"
   },
   {
-    "technique": "differential",
-    "expected": "Three pair scores at 0, 1/3, 1",
-    "id": "X02",
-    "requirement": "Three country pairwise comparisons match independent set oracle",
-    "file": "tests/adversarial/test_adv_deep_dive.py",
-    "function": "test_three_countries"
-  },
-  {
-    "technique": "HTTP/fuzz",
-    "expected": "Controlled validation/dependency error or sanitized event, never 500",
-    "id": "X03",
-    "requirement": "Malformed track metadata cannot crash even archive button requests",
-    "file": "tests/adversarial/test_adv_deep_dive.py",
-    "function": "test_listen_corrupt_metadata"
-  },
-  {
     "technique": "loopback HTTP/fault-injection",
     "expected": "3 attempts for 429/503, 1 for 401/403/404; no external calls",
     "environment": "stdlib loopback HTTP server; requests transport real",
@@ -559,16 +345,6 @@
     "requirement": "Real HTTP adapter retries selected status codes, not auth/not-found",
     "file": "tests/adversarial/test_adv_deep_dive.py",
     "function": "test_real_local_retry"
-  },
-  {
-    "technique": "real ES/concurrency",
-    "priority": "P0",
-    "expected": "Newer run document survives stale cleanup",
-    "environment": "owned disposable ES; actual helper, writer adapter uses HTTP, no Spark connector",
-    "id": "X05",
-    "requirement": "Concurrent ES replacement cleanup reproduces against actual local ES",
-    "file": "tests/adversarial/test_adv_deep_dive.py",
-    "function": "test_real_es_replace_race"
   },
   {
     "technique": "static YAML validation",
@@ -600,12 +376,13 @@
   {
     "technique": "configuration regression",
     "priority": "P1",
-    "expected": "CHECKPOINT_PATH changes root; recommend uses its own suffix",
+    "expected": "All four queries keep their distinct checkpoint suffixes under CHECKPOINT_PATH",
     "risk": "Deployment rollback reuses incompatible checkpoint",
     "id": "I04",
     "requirement": "Stateful query recovery honors the documented checkpoint root",
     "file": "tests/adversarial/test_adv_deployment.py",
-    "function": "test_recommend_checkpoint_override"
+    "function": "test_streaming_checkpoint_override",
+    "inputs": "Custom checkpoint root with the four retained Streaming queries"
   },
   {
     "technique": "static script contract",
@@ -685,48 +462,6 @@
     "function": "test_artist_identity"
   },
   {
-    "technique": "entity-resolution/adversarial",
-    "expected": "Alex and Alexa remain different",
-    "risk": "Artist names truncated to identical prefix",
-    "id": "F05",
-    "requirement": "Legacy artist separator x must be a word, not part of a name",
-    "file": "tests/adversarial/test_adv_entities.py",
-    "function": "test_legacy_artist_separator"
-  },
-  {
-    "technique": "metamorphic",
-    "expected": "Đen and Den normalize equally",
-    "id": "F06",
-    "requirement": "Legacy normalization must handle Vietnamese D-stroke aliases",
-    "file": "tests/adversarial/test_adv_entities.py",
-    "function": "test_legacy_d_stroke"
-  },
-  {
-    "technique": "entity-resolution/adversarial",
-    "expected": "Different keys for original and remix",
-    "risk": "All parenthesized content discarded",
-    "id": "F07",
-    "requirement": "Legacy resolution cannot erase remix/live version boundaries",
-    "file": "tests/adversarial/test_adv_entities.py",
-    "function": "test_legacy_version_collision"
-  },
-  {
-    "technique": "filesystem/metamorphic",
-    "expected": "Same canonical IDs under input permutation",
-    "id": "F08",
-    "requirement": "Local resolution is deterministic and preserves multiple sources",
-    "file": "tests/adversarial/test_adv_entities.py",
-    "function": "test_resolution_order"
-  },
-  {
-    "technique": "decision-table",
-    "expected": "Title province suppressed, self-identification retained otherwise",
-    "id": "F09",
-    "requirement": "Song titles containing province names do not prove listener location",
-    "file": "tests/adversarial/test_adv_entities.py",
-    "function": "test_province_song_false_positive"
-  },
-  {
     "technique": "boundary/differential",
     "expected": "1 TR = 1000000; 2.5K = 2500",
     "id": "F10",
@@ -759,14 +494,6 @@
     "function": "test_unicode_identity_and_compatibility"
   },
   {
-    "priority": "P0",
-    "expected": "Only clean event counted with conflict ID exposed",
-    "id": "FX04",
-    "requirement": "Conflicting event IDs are quarantined while clean events remain",
-    "file": "tests/adversarial/test_adv_fix_regressions.py",
-    "function": "test_event_conflict_quarantine"
-  },
-  {
     "technique": "HTTP/deployment regression",
     "priority": "P0",
     "expected": "live 200, readiness503 for ES red/error, 200 yellow",
@@ -784,68 +511,6 @@
     "function": "test_chart_date_strict"
   },
   {
-    "technique": "HTTP/fault-injection",
-    "priority": "P0",
-    "expected": "503, no Kafka send",
-    "id": "FX07",
-    "requirement": "Metadata dependency outage cannot silently accept an unverified track",
-    "file": "tests/adversarial/test_adv_fix_regressions.py",
-    "function": "test_listen_lookup_unavailable"
-  },
-  {
-    "technique": "HTTP/filesystem fault",
-    "priority": "P0",
-    "expected": "503 on fsync failure",
-    "id": "FX08",
-    "requirement": "Unflushed archive events cannot be acknowledged as durable",
-    "file": "tests/adversarial/test_adv_fix_regressions.py",
-    "function": "test_append_flush_failure"
-  },
-  {
-    "technique": "filesystem/multiprocess concurrency",
-    "priority": "P0",
-    "inputs": "4 processes x 40 Unicode events; start gated through stdin",
-    "expected": "160 complete lines with unique IDs; no lost event",
-    "id": "FX09",
-    "requirement": "Archive append is serialized across separate OS processes",
-    "file": "tests/adversarial/test_adv_fix_regressions.py",
-    "function": "test_multiprocess_archive_append"
-  },
-  {
-    "technique": "real ES/replacement regression",
-    "priority": "P0",
-    "expected": "Stale ID removed, new generation retained",
-    "environment": "owned disposable local ES; production helper with HTTP writer adapter",
-    "id": "FX10",
-    "requirement": "Safe ES cleanup still removes obsolete documents in sequential reruns",
-    "file": "tests/adversarial/test_adv_fix_regressions.py",
-    "function": "test_real_es_cleanup_still_removes_old"
-  },
-  {
-    "expected": "None for not-found, exceptions for IO/corruption tested elsewhere",
-    "id": "FX11",
-    "requirement": "Missing view remains a valid bootstrap case",
-    "file": "tests/adversarial/test_adv_fix_regressions.py",
-    "function": "test_missing_view_bootstrap"
-  },
-  {
-    "technique": "filesystem/provenance regression",
-    "expected": "No canonical tracks from synthetic samples",
-    "id": "FX12",
-    "requirement": "Synthetic fallback data cannot enter legacy entity resolution",
-    "file": "tests/adversarial/test_adv_fix_regressions.py",
-    "function": "test_synthetic_excluded_from_resolution"
-  },
-  {
-    "technique": "ES/fault-injection",
-    "priority": "P0",
-    "expected": "Failure propagated before any write",
-    "id": "FX13",
-    "requirement": "Preflight failure cannot cause a batch write or deletion",
-    "file": "tests/adversarial/test_adv_fix_regressions.py",
-    "function": "test_es_preflight_failure_preserves_data"
-  },
-  {
     "technique": "snapshot fault regression",
     "priority": "P0",
     "expected": "Invalid snapshot cannot prove departure; caller input unchanged",
@@ -853,24 +518,6 @@
     "requirement": "Dropping an invalid extra row must not silently promote snapshot completeness",
     "file": "tests/adversarial/test_adv_fix_regressions.py",
     "function": "test_invalid_extra_row_not_promoted"
-  },
-  {
-    "technique": "real ES+Kafka+HTTP integration",
-    "priority": "P0",
-    "expected": "Three unique IDs received, source web, no fabricated duration",
-    "environment": "owned ES/Kafka; TestClient handlers and producer/get_doc actual; no Spark/HDFS E2E claim",
-    "id": "FX15",
-    "requirement": "Listen HTTP validates real ES catalog and produces real Kafka web events",
-    "file": "tests/adversarial/test_adv_fix_regressions.py",
-    "function": "test_real_listen_es_kafka"
-  },
-  {
-    "technique": "entity/timezone regression",
-    "expected": "Later UTC timestamp wins before rank tie-break",
-    "id": "FX16",
-    "requirement": "Legacy representative freshness compares instants across timezones",
-    "file": "tests/adversarial/test_adv_fix_regressions.py",
-    "function": "test_legacy_freshness_timezones"
   },
   {
     "technique": "schema/source regression",
@@ -881,14 +528,6 @@
     "function": "test_lifecycle_platform_provenance"
   },
   {
-    "technique": "schema/source regression",
-    "expected": "No Spotify comparison using an Apple chart",
-    "id": "FX18",
-    "requirement": "Country comparison rejects contradictory platform/provider metadata",
-    "file": "tests/adversarial/test_adv_fix_regressions.py",
-    "function": "test_country_platform_metadata"
-  },
-  {
     "technique": "performance/stress",
     "inputs": "64/256/1024 distinct tracks, 3 periods; exact counts",
     "expected": "All unique tracks retained; record measured time/memory without invented SLA",
@@ -897,15 +536,6 @@
     "requirement": "Measured analysis scaling preserves valid results",
     "file": "tests/adversarial/test_adv_performance_security.py",
     "function": "test_analysis_scaling"
-  },
-  {
-    "technique": "stress/metamorphic",
-    "inputs": "5000 user IDs and 50000 rows",
-    "expected": "5000 unique users and 5000 events after dedup",
-    "id": "J04",
-    "requirement": "High-cardinality users and duplicate-heavy batches preserve exact counts",
-    "file": "tests/adversarial/test_adv_performance_security.py",
-    "function": "test_feedback_stress"
   },
   {
     "technique": "repeatability/metamorphic",
@@ -942,44 +572,15 @@
     "function": "test_dashboard_xss"
   },
   {
-    "technique": "property/differential",
-    "priority": "P0",
-    "inputs": "200 generated unique top-N lists",
-    "expected": "Reference ratio and symmetry",
-    "id": "P01",
-    "requirement": "Jaccard is symmetric, bounded and agrees with independent set oracle",
-    "file": "tests/adversarial/test_adv_properties.py",
-    "function": "test_jaccard_properties"
-  },
-  {
     "technique": "property/metamorphic",
     "priority": "P0",
     "inputs": "150 generated unique chart sets",
-    "expected": "Same Jaccard after identical record duplication",
+    "expected": "Same winners and scores after identical record duplication",
     "risk": "Duplicate-heavy ingestion invalidates complete charts",
     "id": "P02",
-    "requirement": "Duplicating a valid snapshot preserves a country comparison",
+    "requirement": "Duplicating a valid snapshot preserves map winners",
     "file": "tests/adversarial/test_adv_properties.py",
     "function": "test_country_duplicate_invariance"
-  },
-  {
-    "technique": "property/metamorphic",
-    "priority": "P0",
-    "inputs": "200 generated action sequences",
-    "expected": "Same counts, independent reference rate, rates bounded",
-    "id": "P03",
-    "requirement": "Feedback survives duplicate replay and reordering for consistent IDs",
-    "file": "tests/adversarial/test_adv_properties.py",
-    "function": "test_feedback_replay"
-  },
-  {
-    "technique": "property/differential",
-    "inputs": "150 position lists",
-    "expected": "Independent math.fsum oracle",
-    "id": "P04",
-    "requirement": "Playlist placement follows logarithmic sum for arbitrary positive positions",
-    "file": "tests/adversarial/test_adv_properties.py",
-    "function": "test_placement_property"
   },
   {
     "technique": "property/metamorphic",
@@ -1040,16 +641,6 @@
     "function": "test_full_stack_requires_isolation"
   },
   {
-    "technique": "real Spark/regression",
-    "priority": "P0",
-    "expected": "Second microbatch completes without missing state delta",
-    "environment": "owned Spark container; actual callback; recommendation body stubbed to return early; not full application E2E",
-    "id": "R06",
-    "requirement": "Production foreachBatch early return preserves real Spark state across microbatches",
-    "file": "tests/adversarial/test_adv_real_services.py",
-    "function": "test_real_stateful_callback"
-  },
-  {
     "technique": "real Spark process/environment regression",
     "priority": "P0",
     "expected": "Master starts until bounded timeout, no NumberFormatException",
@@ -1080,28 +671,6 @@
     "function": "test_conflicting_rank_one_period"
   },
   {
-    "technique": "mocked callback/resource-contract",
-    "priority": "P0",
-    "inputs": "Nonempty DataFrame double and early-return body",
-    "expected": "Callback invoked once with batch ID; unpersist called",
-    "risk": "Persisted microbatch resource leak",
-    "environment": "AST-executed production callback; actual state checkpoint checked separately in R06",
-    "id": "H01",
-    "requirement": "Early-returning recommendation callback releases persisted batch resources",
-    "file": "tests/adversarial/test_adv_stream_contracts.py",
-    "function": "test_stateful_batch_full_consumption"
-  },
-  {
-    "technique": "mocked callback/fault-injection",
-    "priority": "P0",
-    "expected": "Exception re-raised, unpersist called",
-    "environment": "unit contract only",
-    "id": "H02",
-    "requirement": "A failed micro-batch propagates failure and releases persisted data",
-    "file": "tests/adversarial/test_adv_stream_contracts.py",
-    "function": "test_callback_failure_cleanup"
-  },
-  {
     "technique": "mocked connector/contract",
     "expected": "es.mapping.id retained; failed save not swallowed",
     "environment": "no real Elasticsearch/Spark",
@@ -1109,38 +678,6 @@
     "requirement": "ES connector writes use deterministic IDs and propagate save failure",
     "file": "tests/adversarial/test_adv_stream_contracts.py",
     "function": "test_es_write_contract"
-  },
-  {
-    "technique": "mocked partial failure",
-    "priority": "P0",
-    "expected": "No cleanup delete if write failed",
-    "environment": "unit contract only",
-    "id": "H04",
-    "requirement": "Failed ES write must not delete previous batch",
-    "file": "tests/adversarial/test_adv_stream_contracts.py",
-    "function": "test_es_replace_failed_write"
-  },
-  {
-    "technique": "mocked concurrency/state-transition",
-    "priority": "P0",
-    "inputs": "A writes run1, B publishes run2, A resumes stale cleanup",
-    "expected": "run2 remains available",
-    "risk": "Delete-by-query race empties the index",
-    "environment": "deterministic unit schedule, not ES integration",
-    "id": "H05",
-    "requirement": "Concurrent batch publication cannot erase the newer successful run",
-    "file": "tests/adversarial/test_adv_stream_contracts.py",
-    "function": "test_concurrent_es_replace"
-  },
-  {
-    "technique": "mocked IO/fault-injection",
-    "expected": "Permission/IO failure surfaced distinctly",
-    "risk": "Serving silently uses missing/stale views",
-    "environment": "mocked filesystem reader",
-    "id": "H06",
-    "requirement": "Corrupt/unreadable batch-view pointers are not silently treated as absent",
-    "file": "tests/adversarial/test_adv_stream_contracts.py",
-    "function": "test_view_corruption_visibility"
   },
   {
     "technique": "security/path-traversal",

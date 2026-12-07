@@ -1,6 +1,6 @@
 # Kế hoạch và phạm vi hiện hành — Music Pulse
 
-Cập nhật 10/11/2026. Đây là phạm vi của dashboard đang được bàn giao; không dùng kế hoạch giao diện theo tỉnh/gợi ý cũ để đánh giá màn hình hiện tại.
+Dashboard Music Pulse phân tích thứ hạng, playlist, mức độ nổi bật theo quốc gia và bình luận.
 
 ## Mục tiêu
 
@@ -15,12 +15,12 @@ Xây dựng luồng dữ liệu âm nhạc thật qua Kafka → Spark → HDFS/E
 
 - Crawler hiện hành: `crawler/run_crawler.py`, `src_*.py`, `common.py`.
 - Streaming: `spark/speed_layer.py`; schema/routines dùng chung ở `spark/jobs_common.py`.
-- Batch: `spark/batch_views.py`, `batch_similarity.py`.
+- Batch: `spark/batch_insights.py` dựng dữ liệu lịch sử và `spark/batch_retention.py` quản lý các bản đã công bố.
 - Serving: `serving/api.py`, `insights.py`, `comment_topics.py`.
 - Dashboard: chỉ `serving/static/insights.*` và `world.json`.
 - Triển khai: manifest `k8s/`, script `scripts/deploy.sh`, `update-code.sh`.
 
-Các tín hiệu theo tỉnh, simulator và recommendation vẫn thuộc backend hoặc luồng thử nghiệm. `pipeline/` và `local/` giữ các công cụ phân tích, nạp dữ liệu và kiểm thử cục bộ. Crawler trên GKE chạy qua `crawler/run_crawler.py`.
+Crawler trên GKE chạy qua `crawler/run_crawler.py`. Bản đồ dùng bảng xếp hạng quốc gia. Bộ sinh dữ liệu nghe chỉ dùng khi kiểm thử.
 
 ## Yêu cầu vận hành
 
@@ -32,7 +32,7 @@ Các tín hiệu theo tỉnh, simulator và recommendation vẫn thuộc backend
 
 ## Ưu tiên tiếp theo
 
-1. Materialized/batch views cho phân tích lịch sử để giảm cold latency và tránh đọc raw quy mô lớn.
+1. Theo dõi thời gian dựng và công bố dữ liệu Batch Insights khi lịch sử tăng.
 2. Đo RAM/độ trễ lâu hơn, kiểm chứng concurrency và recovery trên môi trường cô lập.
 3. Quota/cache báo cáo dùng chung bền vững nếu cần nhiều replica API.
 4. Đánh giá nhãn bình luận bằng tập được con người gán nhãn; không chỉ kiểm tra model trả JSON.

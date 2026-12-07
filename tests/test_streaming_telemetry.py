@@ -41,7 +41,7 @@ def test_cgroup_v1_uses_hierarchy_counters(tmp_path):
 
 def test_progress_preserves_batch_identity_duration_and_watermark():
     sample = telemetry.progress_sample({
-        'name': 'recommend', 'id': 'checkpoint', 'runId': 'instance', 'batchId': 9,
+        'name': 'insight_raw', 'id': 'checkpoint', 'runId': 'instance', 'batchId': 9,
         'durationMs': {'triggerExecution': 350, 'addBatch': 290},
         'eventTime': {'watermark': '2026-12-06T00:00:00Z'},
         'stateOperators': [{'numRowsTotal': 11, 'memoryUsedBytes': 30},
@@ -64,7 +64,7 @@ def test_package_fails_for_changed_checkpoint_and_verifies_mounted_files(tmp_pat
     launch = 'exec spark-submit \\\n  --conf spark.sql.streaming.minBatchesToRetain=20 \\\n  run.py\n'
     live = {'metadata': {'namespace': 'music', 'name': 'spark-code', 'uid': 'snapshot'},
             'data': {'submit.sh': launch, 'speed_layer.py': base, 'jobs_common.py': 'x=1',
-                     'provinces.py': 'y=1', 'textnorm.py': 'z=1'}}
+                     'textnorm.py': 'z=1'}}
     (src / 'speed_layer.py').write_text(candidate.replace('/checkpoints/ingest', '/checkpoints/other'))
     (src / 'driver_telemetry.py').write_text('pass')
     with pytest.raises(ValueError, match='query topology'):

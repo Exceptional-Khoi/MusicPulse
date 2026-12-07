@@ -1,12 +1,9 @@
-import ast
 import importlib
 import json
 from datetime import date
-from pathlib import Path
 import unicodedata
 from types import SimpleNamespace
 
-from hypothesis import given, settings, strategies as st
 import pytest
 
 case = pytest.mark.qa_case
@@ -72,31 +69,6 @@ def chart(country, ids):
             for i, track in enumerate(ids, 1)]
 
 
-@case('N-NUM-001', 'Pairwise overlap and ranking obey independent set and ordinal formulas', priority='P0',
-      expected='Intersection/union, reciprocal rank normalization, finite stream shares', technique='property/differential')
-@pytest.mark.qa_property
-@settings(max_examples=80, deadline=None, derandomize=True)
-@given(st.lists(st.sampled_from(list('abcdefgh')), min_size=1, max_size=6, unique=True),
-       st.lists(st.sampled_from(list('abcdefgh')), min_size=1, max_size=6, unique=True))
-def test_independent_country_math(left, right):
-    model = importlib.import_module('insights')
-    n = min(len(left), len(right))
-    rows = chart('VN', left) + chart('TH', right)
-    result = model.compare_country_tastes(rows, ['VN','TH'], top_n=n)
-    a, b = set(left[:n]), set(right[:n])
-    assert result['overlap'][0]['jaccard'] == pytest.approx(len(a & b)/len(a | b))
-    for item in result['items']:
-        for country, ids in [('VN',left), ('TH',right)]:
-            entry = item['countries'][country]
-            if item['track_id'] not in ids:
-                assert entry is None
-            else:
-                rank = ids.index(item['track_id'])+1
-                assert entry['rank_score'] == pytest.approx(1-(rank-1)/len(ids))
-                assert entry['chart_stream_share'] == pytest.approx(rank/sum(range(1,len(ids)+1)))
-    assert model.compare_country_tastes(rows[::-1]*2, ['VN','TH'], top_n=n) == result
-
-
 @case('N-ARCH-003', 'Archive line errors retain valid records and expose diagnostics', priority='P1',
       expected='One valid record and exactly one diagnostic for each malformed line', technique='filesystem/fuzz')
 @pytest.mark.parametrize('bad', ['null', '[]', '42', '"text"', '{not json'])
@@ -107,35 +79,6 @@ def test_archive_bad_line_diagnostics(env, bad):
     rows, metadata = env.model.load_local()
     assert rows == [good]
     assert len(metadata['errors']) == 1
-
-
-@case('N-SPARK-001', 'Only missing raw data is an empty bootstrap; corrupt or unreadable data fails closed',
-      priority='P0', expected='Non-missing AnalysisException propagates; no empty frame published',
-      technique='actual-function-AST/fault-injection')
-@pytest.mark.parametrize('error_code', ['PATH_NOT_FOUND', 'UNABLE_TO_INFER_SCHEMA', 'CANNOT_READ_FILE_FOOTER', 'PERMISSION_DENIED'])
-def test_raw_analysis_error_is_not_empty(error_code):
-    path = Path(__file__).resolve().parents[2]/'spark/jobs_common.py'
-    tree = ast.parse(path.read_text(encoding='utf-8'))
-    node = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == 'read_raw')
-    class AnalysisError(Exception):
-        def getErrorClass(self):
-            return error_code
-    def read(*args):
-        raise AnalysisError('Injected raw dataset error')
-    created = []
-    spark = SimpleNamespace(read=SimpleNamespace(parquet=read),
-                            createDataFrame=lambda *args:created.append(args) or 'empty')
-    namespace = {'SCHEMAS':{'charts':SimpleNamespace(fields=[])}, 'LAKE':'file:///owned',
-                 'AnalysisException':AnalysisError, 'T':SimpleNamespace(StructType=lambda x:x, StructField=lambda *a:a,
-                   TimestampType=lambda:None), '_S':None}
-    exec(compile(ast.Module(body=[node], type_ignores=[]), str(path), 'exec'), namespace)
-    if error_code == 'PATH_NOT_FOUND':
-        assert namespace['read_raw'](spark, 'charts') == 'empty'
-        assert len(created) == 1
-    else:
-        with pytest.raises(AnalysisError):
-            namespace['read_raw'](spark, 'charts')
-        assert created == []
 
 
 @case('N-ID-001', 'Canonical Unicode equivalents merge the same song across playlist sources', priority='P1',

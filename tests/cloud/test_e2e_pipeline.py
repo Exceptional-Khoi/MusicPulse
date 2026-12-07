@@ -199,15 +199,17 @@ def test_actual_dashboard_four_features(stack):
         finally:browser.close()
 
 
-@case('CE-009','Logical replay on distinct partitions agrees between realtime and insight',80)
+@case('CE-009','Comment replay across Kafka partitions produces one searchable sample',80)
 def test_logical_duplicate_across_partitions(stack,dataset):
-    event=dataset.event('replay');acks=[]
-    for partition in (0,1):acks+=dataset.publish([event],'music.events',partition=partition)
+    record = dataset.comment('replay')
+    acks = []
+    for partition in (0, 1):
+        acks += dataset.publish([record], 'music.comments', partition=partition)
     stack.await_records(acks)
-    await_query_offsets(stack,'plays',acks)
-    realtime=poll(lambda:hits(stack,'music-rt-plays',{'match':{'track_key':event['track_key']}}),timeout=120,interval=3,guard=stack.guard)
-    stack.trace('realtime_documents','OBSERVED',realtime)
-    assert sum(x['_source']['plays'] for x in realtime)==1,'Realtime double-counts the same logical event across Kafka offsets'
+    await_query_offsets(stack, 'comment-samples', acks)
+    docs = poll(lambda: hits(stack, 'music-comments', {'term': {'track_key': record['track_key']}}),
+                timeout=120, interval=3, guard=stack.guard)
+    assert [doc['_source']['comment_id'] for doc in docs] == [record['comment_id']]
 
 
 @case('CE-010','Late chart microbatch must not replace a newer published snapshot',90)
@@ -231,45 +233,36 @@ def test_late_chart_does_not_regress_latest(stack,dataset):
     assert result['body']['items'][0]['track_key']==new['track_key'],'Latest chart regressed to an older capture'
 
 
-@case('CE-011','Event-time minute boundaries differ from broker ingest day',100)
-def test_event_time_windows(stack,dataset):
-    minute=dataset.now//60000*60000
-    records=[dataset.event('before',ts_ms=minute-1),dataset.event('at',ts_ms=minute)]
-    acks=dataset.publish(records,'music.events');proof=stack.await_records(acks)
-    docs=poll(lambda:hits(stack,'music-rt-plays',{'match':{'track_key':dataset.track()}}),lambda r:len(r)==2,timeout=120,interval=3,guard=stack.guard)
-    assert {x['_source']['minute'] for x in docs}=={minute-60000,minute}
-    assert sum(x['_source']['plays'] for x in docs)==2
-    stack.trace('window_documents','PASS',docs)
+@case('CE-011','Comment UTC day boundary uses publication time',100)
+def test_comment_publication_windows(stack, dataset):
+    before = dataset.track('before')
+    at = dataset.track('at')
+    midnight = dataset.now // 86400000 * 86400000
+    records = [
+        dataset.comment('before', track_key=before, published_ms=midnight - 1),
+        dataset.comment('at', track_key=at, published_ms=midnight),
+    ]
+    acks = dataset.publish(records, 'music.comments')
+    stack.await_records(acks)
+    await_query_offsets(stack, 'comment-samples', acks)
+    utc_day = dt.datetime.fromtimestamp(midnight / 1000, dt.timezone.utc).date()
+    for day, expected in ((utc_day - dt.timedelta(days=1), before), (utc_day, at)):
+        query = urllib.parse.urlencode({'as_of': day.isoformat(), 'days': 1, 'sort': 'recent'})
+        result = stack.http('/api/comments/tracks?' + query)
+        assert result['status'] == 200
+        assert {item['key'] for item in result['body']['items']} & {before, at} == {expected}
 
 
 @case('CE-012','Unknown nested schema fields preserved in raw but typed processing survives',110)
 def test_additive_schema(stack,dataset):
-    row=dataset.event('extra',future_schema={'unicode':'Đêm 🎵','nested':[None,{'x':1}]})
-    acks=dataset.publish([row],'music.events');stack.await_records(acks)
-    rt=poll(lambda:hits(stack,'music-rt-plays',{'match':{'track_key':row['track_key']}}),timeout=120,interval=3,guard=stack.guard)
-    assert sum(r['_source']['plays'] for r in rt)==1
-
-
-@case('CE-013','Real HDFS batch publishes catalog accessible through REST search',120,timeout=650)
-def test_real_batch_catalog(stack,dataset):
-    rows=dataset.chart_rows([dataset.track('one'),dataset.track('two')])
-    stack.await_records(dataset.publish(rows))
-    stack.batch()
-    result=stack.http('/api/search?q='+urllib.parse.quote(dataset.prefix))
-    stack.trace('batch_catalog_api','OBSERVED',result)
-    assert result['status']==200 and len(result['body']['items'])>=2
-    stack.batch_catalog_ready=True
-
-
-@case('CE-014','Batch rerun on immutable history keeps equivalent logical catalog',130,timeout=650)
-def test_batch_rerun_equivalence(stack):
-    if not getattr(stack,'batch_catalog_ready',False):pytest.skip('BLOCKED: preceding real batch catalog failed')
-    def logical():
-        rows=hits(stack,'music-tracks',{'match_all':{}})
-        return sorted([{k:v for k,v in x['_source'].items() if k not in ('run_id','computed_ms','updated_ms','run_ts_ms')} for x in rows],key=lambda x:json.dumps(x,sort_keys=True))
-    before=logical();stack.batch();after=logical()
-    stack.trace('batch_rerun','OBSERVED',{'before':before,'after':after})
-    assert before==after,'Immutable raw history produced different logical batch catalog'
+    row = dataset.comment('extra', future_schema={'unicode': 'Đêm 🎵', 'nested': [None, {'x': 1}]})
+    acks = dataset.publish([row], 'music.comments')
+    stack.await_records(acks)
+    await_query_offsets(stack, 'comment-samples', acks)
+    samples = poll(lambda: hits(stack, 'music-comments', {'term': {'track_key': row['track_key']}}),
+                   timeout=120, interval=3, guard=stack.guard)
+    assert len(samples) == 1 and samples[0]['_source']['comment_id'] == row['comment_id']
+    assert 'future_schema' not in samples[0]['_source']
 
 
 @case('CE-015','Malformed Kafka JSON cannot poison all independent insights',990,priority='P1')

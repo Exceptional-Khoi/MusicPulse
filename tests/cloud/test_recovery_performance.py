@@ -8,38 +8,41 @@ import pytest
 from .cases import case
 from .harness import ObservationUnavailable
 from .safety import poll
-from .test_e2e_pipeline import hits
 from .storage_audit import FRESH_HDFS_CODE,assert_fresh_acks
 
 
 @case('CR-001','Driver restart resumes same checkpoint query without raw duplication',200,kind='reliability',destructive=True,timeout=500)
 def test_driver_checkpoint_recovery(stack,dataset):
-    first=dataset.publish([dataset.event('before')],'music.events');stack.await_records(first)
+    first = dataset.publish([dataset.chart(dataset.track('before'))])
+    stack.await_records(first)
     before=stack.rpc('checkpoints');stack.restart('speed-layer')
-    poll(lambda:stack.rpc('checkpoints'),lambda c:'plays' in c,timeout=120,interval=3,guard=stack.guard)
-    second=dataset.publish([dataset.event('after')],'music.events');proof=stack.await_records(second,timeout=240)
+    second = dataset.publish([dataset.chart(dataset.track('after'))])
+    proof = stack.await_records(second, timeout=240)
     after=stack.rpc('checkpoints')
-    assert all(after[k]['query_id']==before[k]['query_id'] for k in before if k in after)
+    for query in ('ingest', 'insight-raw'):
+        assert after[query]['query_id'] == before[query]['query_id']
     observed=stack.rpc('hdfs_records')['rows']
     for ack in first+second:
         assert sum((r['topic'],r['partition'],r['offset'])==(ack['topic'],ack['partition'],ack['offset']) for r in observed)==1
-    poll(lambda: hits(stack,'music-rt-plays',{'match':{'track_key':dataset.track()}}),
-         lambda rows: sum(r['_source']['plays'] for r in rows)==2,timeout=120,interval=3,guard=stack.guard)
+    assert {document['_id'] for document in proof['es']['body']['docs'] if document['found']} == {second[0]['doc_id']}
 
 
 @pytest.mark.parametrize('app',['spark-worker','music-api','kafka','hdfs-datanode'])
 @case('CR-002','Owned component restart retains acknowledged records',210,kind='reliability',destructive=True,timeout=500)
 def test_component_restart(stack,dataset,app):
-    before=dataset.publish([dataset.event('before')],'music.events');stack.await_records(before)
-    inflight=dataset.publish([dataset.event('inflight')],'music.events')
+    before=dataset.publish([dataset.chart(dataset.track('before'))]);stack.await_records(before)
+    inflight=dataset.publish([dataset.chart(dataset.track('inflight'))])
     stack.restart(app)
-    after=dataset.publish([dataset.event('after')],'music.events');stack.await_records(before+inflight+after,timeout=240)
-    poll(lambda: hits(stack,'music-rt-plays',{'match':{'track_key':dataset.track()}}),
-         lambda rows: sum(r['_source']['plays'] for r in rows)==3,timeout=120,interval=3,guard=stack.guard)
+    after = dataset.publish([dataset.chart(dataset.track('after'))])
+    acks = before + inflight + after
+    proof = stack.await_records(acks, timeout=240)
+    assert {document['_id'] for document in proof['es']['body']['docs'] if document['found']} == {
+        ack['doc_id'] for ack in acks
+    }
     assert stack.http('/api/health')['status']==200
     if app=='hdfs-datanode':
         fresh=json.loads(stack.exec('qa-agent',['python','-u','-c',FRESH_HDFS_CODE],timeout=120))
-        assert_fresh_acks(before+inflight+after,fresh)
+        assert_fresh_acks(acks,fresh)
         stack.trace('fresh_storage_after_fault','PASS',fresh)
 
 

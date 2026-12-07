@@ -26,33 +26,6 @@ def test_lifecycle_trend_and_safe_absence():
     assert next(x for x in m.analyze_track_lifecycle(rows)['items'] if x['track_id']=='x')['status']=='left_chart'
 
 
-def test_country_same_period_and_full_denominator():
-    rows=[chart('2026-10-01',country=c,track=t,rank=i) for c in ['VN','TH'] for i,t in enumerate(['x','y'],1)]
-    out=m.compare_country_tastes(rows,['VN','TH'],top_n=1)
-    assert out['overlap'][0]['jaccard']==1
-    assert out['items'][0]['countries']['VN']['chart_stream_share']==0.5
-    rows[-1]['source_period']='2026-10-02'
-    assert not m.compare_country_tastes(rows,['VN','TH'],top_n=1)['items']
-
-
-def test_country_missing_is_null():
-    rows=[chart('2026-10-01',country=c,track=c+str(i),rank=i) for c in ['VN','TH'] for i in [1,2]]
-    out=m.compare_country_tastes(rows,['VN','TH'],top_n=1)
-    assert out['overlap'][0]['jaccard']==0
-    assert any(x['countries']['VN'] is None for x in out['items'])
-
-
-def test_playlist_excludes_mirrors_and_missing_future():
-    p=dict(record_type='playlist_item',playlist_id='p',playlist_type='editorial',source='spotify',
-           platform_id='x',position=1,crawled_at='2026-10-01T12:00:00+00:00')
-    rows=[p,dict(p,playlist_id='q',playlist_type='chart_mirror'),chart('2026-10-01',rank=2),chart('2026-10-02',rank=1)]
-    out=m.analyze_playlist_exposure(rows)
-    assert len(out['items'])==1
-    assert out['items'][0]['placement_score']==1
-    assert out['items'][0]['rank_improvement']==1
-    assert out['excluded_chart_mirror']==1
-
-
 def test_window_does_not_refresh_old_data():
     assert not m.analyze([chart('2026-10-01')],'lifecycle',days=7,as_of='2026-11-02')['items']
 

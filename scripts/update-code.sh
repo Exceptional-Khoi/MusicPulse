@@ -6,7 +6,7 @@ set -euo pipefail
 export MSYS_NO_PATHCONV=1
 cd "$(dirname "$0")/.."
 NS=music
-SHARED=(--from-file=shared/provinces.py --from-file=shared/textnorm.py)
+SHARED=(--from-file=shared/textnorm.py)
 cm() {
   local name=$1; shift
   kubectl -n "$NS" create configmap "$name" "$@" --dry-run=client -o yaml | kubectl apply --server-side --force-conflicts -f -

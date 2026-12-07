@@ -18,7 +18,7 @@ import logging
 import os
 import re
 import time
-from datetime import datetime, timezone
+from datetime import datetime
 
 import requests
 
@@ -396,37 +396,3 @@ def crawl_comments(session, crawled_ms, shard_index=0, shard_count=1, since_hour
                 time.sleep(3)
         log.info("video %s (%s): %d comments", vid, tr["title"], n)
         time.sleep(0.5)
-
-
-# ------------------------------------------------------------------ geo search (tuỳ chọn)
-def crawl_geo(session, crawled_ms):
-    from provinces import PROVINCES
-
-    key = os.getenv("YOUTUBE_API_KEY", "").strip()
-    if not key:
-        log.warning("YOUTUBE_API_KEY chưa đặt -> bỏ qua geo search")
-        return
-    after = datetime.fromtimestamp(crawled_ms / 1000 - 30 * 86400, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    for p in PROVINCES:
-        params = dict(part="snippet", type="video", videoCategoryId="10", location=f"{p['lat']},{p['lon']}",
-                      locationRadius=os.getenv("YT_GEO_RADIUS", "60km"), order="viewCount", publishedAfter=after,
-                      maxResults=25, regionCode="VN", key=key)
-        r = session.get("https://www.googleapis.com/youtube/v3/search", params=params, timeout=25)
-        if r.status_code != 200:
-            log.warning("geo %s: HTTP %s %s", p["code"], r.status_code, r.text[:150])
-            if r.status_code == 403:
-                return  # hết quota
-            continue
-        items = r.json().get("items", [])
-        for rank, it in enumerate(items, start=1):
-            sn = it["snippet"]
-            title, artist = sn.get("title", ""), sn.get("channelTitle", "")
-            if " - " in title:  # quy ước "Nghệ sĩ - Tên bài"
-                artist, title = [s.strip() for s in title.split(" - ", 1)]
-            vid = it["id"]["videoId"]
-            tr = track_fields(title, artist, "youtube", platform_id=vid, url=f"https://www.youtube.com/watch?v={vid}",
-                              thumbnail=((sn.get("thumbnails") or {}).get("high") or {}).get("url"))
-            yield TOPIC_CHARTS, tr["track_key"], chart_entry("youtube_geo_search", crawled_ms, rank, len(items), tr,
-                                                             scope=p["code"], granularity_min=720)
-        log.info("geo %s: %d videos", p["code"], len(items))
-        time.sleep(0.2)

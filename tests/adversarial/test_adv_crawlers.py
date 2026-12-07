@@ -10,10 +10,10 @@ from .support import case, Response, Session, kworb_html
 
 
 @case('E01','Every source refuses HTTP errors without emitting fabricated records',technique='mocked HTTP/fault-injection',priority='P0',
-      inputs='Apple/Spotify/Zing/YouTube/Trends × 401/403/404/429/500/502/503/timeout/reset/DNS',expected='Exception or empty output, never data',environment='mocked HTTP only')
-@pytest.mark.parametrize('source',['apple','spotify','zing','youtube','trends'])
+      inputs='Apple/Spotify/Zing/YouTube × 401/403/404/429/500/502/503/timeout/reset/DNS',expected='Exception or empty output, never data',environment='mocked HTTP only')
+@pytest.mark.parametrize('source',['apple','spotify','zing','youtube'])
 @pytest.mark.parametrize('fault',[401,403,404,429,500,502,503,'timeout','reset','dns'])
-def test_source_http_faults(monkeypatch,source,fault):
+def test_source_http_faults(source,fault):
     if isinstance(fault,int):value=Response({},status=fault)
     else:value={'timeout':requests.Timeout('injected'),'reset':requests.ConnectionError('reset'),'dns':requests.ConnectionError('DNS')}[fault]
     session=Session(value)
@@ -31,20 +31,14 @@ def test_source_http_faults(monkeypatch,source,fault):
         elif source=='youtube':
             import src_youtube
             rows=src_youtube._api_popular_music(session,'not-a-real-key')
-        else:
-            import src_trends
-            client=object.__new__(src_trends.TrendsClient);client.s=session
-            monkeypatch.setattr(src_trends.time,'sleep',lambda _:None)
-            monkeypatch.setattr(client,'_cookie',lambda:None)
-            rows=[client._json('https://no-network.invalid',{})]
     except (requests.RequestException,ValueError,KeyError,TypeError,RuntimeError):return
     assert not rows
 
 
 @case('E02','Malformed successful responses never produce records with fabricated schema',technique='mocked HTTP/fuzz',expected='Empty result or explicit parse failure')
-@pytest.mark.parametrize('source',['apple','spotify','zing','youtube','trends'])
+@pytest.mark.parametrize('source',['apple','spotify','zing','youtube'])
 @pytest.mark.parametrize('payload',[None,[],{}, {'feed':{'results':None}}])
-def test_malformed_200(monkeypatch,source,payload):
+def test_malformed_200(source,payload):
     session=Session(Response(payload,text=''))
     try:
         if source=='apple':
@@ -59,9 +53,6 @@ def test_malformed_200(monkeypatch,source,payload):
         elif source=='youtube':
             import src_youtube
             rows=src_youtube._api_popular_music(session,'fake')
-        else:
-            import src_trends
-            t=object.__new__(src_trends.TrendsClient);t.s=session;rows=[t._json('unused',{})]
     # These source helpers are below the runner's documented Exception boundary.
     # AttributeError is also a parse refusal, not evidence that bad data was emitted.
     except (ValueError,KeyError,TypeError,AttributeError,RuntimeError,requests.RequestException):return
@@ -146,17 +137,6 @@ def test_comment_repeated_page():
     session=Session(response)
     rows=list(src_youtube._api_comments(session,'fake','video',4,None))
     assert len({r['comment_id'] for r in rows})==len(rows)
-
-
-@case('E10','429 backoff is bounded and honors increasing delays without real waiting',technique='fault-injection/state-transition',expected='Four attempts, delays 60/120/180/240, then RuntimeError')
-def test_trends_backoff(monkeypatch):
-    import src_trends
-    t=object.__new__(src_trends.TrendsClient);t.s=Session(Response({},status=429))
-    delays=[];monkeypatch.setattr(src_trends.time,'sleep',delays.append)
-    monkeypatch.setattr(src_trends.random,'uniform',lambda a,b:0)
-    monkeypatch.setattr(t,'_cookie',lambda:None)
-    with pytest.raises(RuntimeError):t._json('unused',{})
-    assert delays==[60,120,180,240] and len(t.s.calls)==4
 
 
 @case('E11','Kafka sink reports asynchronous delivery failures',technique='mocked producer/fault-injection',expected='Count error and flush/close; never claim transport E2E')

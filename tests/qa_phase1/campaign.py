@@ -14,7 +14,7 @@ import time
 
 ROOT = Path(__file__).resolve().parents[2]
 ART = ROOT / 'qa_artifacts'
-PRODUCTION = ('crawler/','serving/','spark/','shared/','pipeline/','local/','scripts/','k8s/','schemas/')
+PRODUCTION = ('crawler/','serving/','spark/','shared/','scripts/','k8s/')
 
 
 def git(*args):

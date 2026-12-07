@@ -127,15 +127,26 @@ def test_unknown_backend(api_env):
 
 @case('G11','Compatibility endpoints remain discoverable and return stable empty structures',technique='HTTP/route-inventory',expected='HTTP 200 under empty ES; genuine removed routes 404')
 @pytest.mark.parametrize('path',[
-    '/api/meta','/api/provinces','/api/trending?province=ha-noi','/api/mentions?province=ha-noi',
-    '/api/national','/api/charts','/api/charts/example','/api/analytics/hourly',
-    '/api/realtime/timeline','/api/realtime/streaming','/api/users','/api/search?q=hello',
-    '/api/similar/x','/api/recommend/u'])
+    '/api/charts','/api/charts/example','/api/realtime/streaming'])
 def test_endpoint_inventory(api_env,path):
     es_transport(api_env,lambda req:api_env.httpx.Response(200,json={'hits':{'hits':[]},'aggregations':{}}))
-    async def missing(*args):return None
-    api_env.monkeypatch.setattr(api_env.api,'get_doc',missing)
     assert api_env.client.get(path).status_code==200
+
+
+@pytest.mark.parametrize('path', [
+    '/api/provinces', '/api/trending?province=ha-noi', '/api/mentions?province=ha-noi',
+    '/api/analytics/genre-province', '/api/analytics/province-summary', '/api/analytics/signal-agreement',
+    '/api/realtime/timeline', '/api/users', '/api/recommend/u',
+])
+def test_retired_province_endpoints(api_env, path):
+    assert api_env.client.get(path).status_code == 404
+
+
+@pytest.mark.parametrize('path', [
+    '/api/meta', '/api/national', '/api/analytics/hourly', '/api/search?q=hello', '/api/similar/x',
+])
+def test_retired_batch_endpoints(api_env, path):
+    assert api_env.client.get(path).status_code == 404
 
 
 @case('G12','Removed dashboard and path traversal routes cannot expose files',technique='HTTP/security',expected='404, no application file bytes')
@@ -155,7 +166,7 @@ def test_nonfinite_serialization(api_env,bad):
 
 
 @case('G14','Legacy numeric pagination limits reject negative sizes',technique='HTTP/boundary',expected='422, never negative size sent to ES')
-@pytest.mark.parametrize('path',['/api/national?limit=-1','/api/users?limit=-1','/api/charts/x?limit=-1','/api/analytics/hourly?size=-1','/api/realtime/timeline?minutes=-1'])
+@pytest.mark.parametrize('path',['/api/charts/x?limit=-1','/api/realtime/streaming?minutes=-1'])
 def test_legacy_lower_bounds(api_env,path):
     es_transport(api_env,lambda req:api_env.httpx.Response(200,json={'hits':{'hits':[]},'aggregations':{}}))
     assert api_env.client.get(path).status_code==422

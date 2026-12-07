@@ -67,15 +67,16 @@ def test_master_service_link_port(source_root):
     assert spec.get('enableServiceLinks') is False or overrides.get('SPARK_MASTER_PORT','').isdigit()
 
 
-@case('I04','Stateful query recovery honors the documented checkpoint root',technique='configuration regression',priority='P1',expected='CHECKPOINT_PATH changes root; recommend uses its own suffix',risk='Deployment rollback reuses incompatible checkpoint')
-def test_recommend_checkpoint_override(source_root,monkeypatch):
+@case('I04','Stateful query recovery honors the documented checkpoint root',technique='configuration regression',priority='P1',expected='CHECKPOINT_PATH changes root; raw and comment checkpoints use their own suffixes',risk='Deployment rollback reuses incompatible checkpoint')
+def test_streaming_checkpoint_override(source_root,monkeypatch):
     monkeypatch.setenv('CHECKPOINT_PATH','/tmp/qa-new-recovery-root')
     tree=ast.parse((source_root/'spark/jobs_common.py').read_text(encoding='utf-8'))
     assignment=next(n for n in tree.body if isinstance(n,ast.Assign) and any(isinstance(t,ast.Name) and t.id=='CKPT' for t in n.targets))
     namespace={'os':os,'BASE':'/unused'}
     exec(compile(ast.Module(body=[assignment],type_ignores=[]),'<actual-checkpoint-config>','exec'),namespace)
     assert namespace['CKPT']=='/tmp/qa-new-recovery-root'
-    assert 'CKPT + "/recommend"' in (source_root/'spark/speed_layer.py').read_text(encoding='utf-8')
+    driver = (source_root/'spark/speed_layer.py').read_text(encoding='utf-8')
+    assert 'CKPT + "/ingest"' in driver and "CKPT + '/comment-samples'" in driver
 
 
 @case('I05','Startup dependency order covers country topic and waits for driver',technique='static script contract',expected='Topic bootstrap before speed-layer; insights.py in ConfigMap; ES backend configured')

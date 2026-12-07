@@ -1,9 +1,7 @@
 """Chart, playlist and country analyses."""
 from collections import Counter, defaultdict
 from datetime import datetime, timezone, timedelta
-from itertools import combinations
-from math import log2, isfinite
-from statistics import median
+from math import isfinite
 import json
 import hashlib
 import os
@@ -12,6 +10,7 @@ import unicodedata
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+RETIRED_GEO_CHART = 'youtube_geo_search'
 LIFECYCLE_NOTE = 'Lần đầu quan sát trong cửa sổ được chọn không phải ngày phát hành. Luật ổn định: dao động ≤3 hạng trong 3 kỳ.'
 PLAYLIST_NOTE = 'Đếm playlist khác nhau đã quan sát trong khoảng chọn; gồm playlist nhỏ, chưa phân loại và bản sao BXH. Mỗi playlist ghi rõ nguồn, loại và lần thấy gần nhất; không khẳng định đây là lịch sử đầy đủ.'
 COUNTRY_NOTE = 'Bài nổi bật dựa trên điểm thứ hạng trung bình của các BXH/nguồn có dữ liệu trong kỳ. Không phải thị phần lượt nghe toàn cầu; nước không có dữ liệu không được gán số 0.'
@@ -101,7 +100,7 @@ def chart_snapshots(records):
     seen = set()
     invalid_snapshots = set()
     for r in records:
-        if r.get('record_type') == 'chart_entry' and identity(r):
+        if r.get('record_type') == 'chart_entry' and r.get('chart_id') != RETIRED_GEO_CHART and identity(r):
             # Crawler IDs are rounded buckets, not unique crawl executions.
             # Keep each capture intact before choosing the latest source period.
             capture = timestamp(r)
@@ -162,7 +161,8 @@ def lifecycle_from_snapshots(snapshots, track_key=None):
     """Apply the lifecycle rules to ordered, selected captures."""
     groups = defaultdict(list)
     for rows in snapshots:
-        groups[chart_group(rows[0])].append(rows)
+        if rows and rows[0].get('chart_id') != RETIRED_GEO_CHART:
+            groups[chart_group(rows[0])].append(rows)
     output = []
     for group, snapshots in groups.items():
         by_track = defaultdict(list)
@@ -199,110 +199,6 @@ def lifecycle_from_snapshots(snapshots, track_key=None):
                            'history': [{'period': r.get('source_period'), 'rank': r['rank'],
                                         'crawled_at': timestamp(r).isoformat() if timestamp(r) else None} for r in sorted(observations, key=lambda r: str(r.get('source_period') or ''))]})
     return {'items': output, 'note': LIFECYCLE_NOTE}
-
-
-def analyze_playlist_exposure(records, genre=None):
-    exposures = defaultdict(dict)
-    unknown, mirrors = 0, 0
-    for r in records:
-        if r.get('record_type') != 'playlist_item' or not timestamp(r) or not identity(r):
-            continue
-        kind = r.get('playlist_type', 'unknown')
-        if kind == 'chart_mirror':
-            mirrors += 1
-            continue
-        if kind != 'editorial':
-            unknown += 1
-            continue
-        if genre and genre != r.get('genre_hint'):
-            continue
-        pos = r.get('position')
-        size = r.get('playlist_size')
-        if (type(pos) is not int or pos < 1 or not r.get('playlist_id')
-                or (size is not None and (type(size) is not int or size < pos))):
-            continue
-        key = (r.get('source'), identity(r), timestamp(r).date().isoformat(), r.get('genre_hint'))
-        old = exposures[key].get(r['playlist_id'])
-        if old is None or (timestamp(r), canonical(r)) > (timestamp(old), canonical(old)):
-            exposures[key][r['playlist_id']] = r
-    charts = [r for rows in chart_snapshots(records) for r in rows if r.get('source_period') and r.get('period_type') == 'daily']
-    items = []
-    for (source, track, day, gen), lists in exposures.items():
-        base = [r for r in charts if r.get('source') == source and identity(r) == track and r['source_period'] == day]
-        for b in base:
-            for lag in (1, 3, 7):
-                target = (datetime.fromisoformat(day) + timedelta(days=lag)).date().isoformat()
-                after = [r for r in charts if chart_group(r) == chart_group(b) and identity(r) == track and r['source_period'] == target]
-                if not after:
-                    continue
-                items.append({'track_id': track, 'title': b.get('title'), 'source': source, 'chart_id': b['chart_id'],
-                              'genre': gen, 'date': day, 'lag_days': lag, 'playlist_count': len(lists),
-                              'placement_score': sum(1 / log2(r['position'] + 1) for r in lists.values()),
-                              'rank_before': b['rank'], 'rank_after': after[0]['rank'],
-                              'rank_improvement': b['rank'] - after[0]['rank']})
-    return {'items': items, 'observations': len(items), 'editorial_exposures': len(exposures),
-            'excluded_unknown_type': unknown, 'excluded_chart_mirror': mirrors,
-            'median_improvement': median(x['rank_improvement'] for x in items) if items else None,
-            'note': 'Chỉ playlist đã xác nhận editorial; so cùng BXH ngày ở mốc 1/3/7 ngày. Mối liên hệ không chứng minh quan hệ nhân quả. Thiếu kỳ trước/sau thì không tính.'}
-
-
-def compare_country_tastes(records, countries, chart_date=None, top_n=50):
-    def family(row):
-        if row.get('chart_family'):
-            return row['chart_family']
-        country = row.get('country_code') or row.get('chart_scope') or ''
-        return re.sub(r'(^|[_-])' + re.escape(country) + r'($|[_-])', r'\1',
-                      row.get('chart_id') or '', flags=re.I).strip('_-')
-    groups = defaultdict(dict)
-    rejected = []
-    for rows in chart_snapshots(records):
-        r = rows[0]
-        country = r.get('country_code') or r.get('chart_scope')
-        if r.get('data_provider') != 'spotify_kworb' or r.get('source') != 'spotify' or r.get('period_type') != 'daily' or country not in countries:
-            continue
-        period = r.get('source_period')
-        if not period or not complete(rows):
-            rejected.append({'country': country, 'period': period, 'reason': 'Thiếu kỳ nguồn hoặc BXH không đủ/hạng không liên tục.'})
-            continue
-        groups[period].setdefault(family(r), {})[country] = rows
-    compatible = {p: {f: cs for f, cs in families.items() if set(countries) <= set(cs)}
-                  for p, families in groups.items()}
-    available = sorted(p for p, families in compatible.items() if families)
-    date = chart_date or (available[-1] if available else None)
-    if date not in available:
-        return {'items': [], 'overlap': [], 'date': date, 'available_dates': available, 'rejected': rejected,
-                'note': 'Chưa có BXH Spotify qua Kworb đủ dữ liệu, cùng ngày cho tất cả quốc gia được chọn.'}
-    selected = compatible[date][sorted(compatible[date])[0]]
-    totals = {}
-    for c, rows in selected.items():
-        metrics = [r.get('metric_value') for r in rows]
-        if any(v is not None and (type(v) not in (int, float) or not isfinite(v) or v < 0) for v in metrics):
-            raise ValueError('Stream counts must be finite nonnegative numbers')
-        total = None if any(v is None for v in metrics) else sum(metrics)
-        if total is not None and not isfinite(total):
-            raise ValueError('Stream total overflow')
-        totals[c] = total
-    tops = {c: {identity(r) for r in selected[c] if r['rank'] <= top_n} for c in countries}
-    if any(len(tops[c]) < top_n for c in countries):
-        return {'items': [], 'overlap': [], 'date': date, 'note': 'BXH không đủ top N yêu cầu.'}
-    overlap = [{'countries': [a, b], 'common': len(tops[a] & tops[b]),
-                'jaccard': len(tops[a] & tops[b]) / len(tops[a] | tops[b])} for a, b in combinations(countries, 2)]
-    ids = set.union(*tops.values())
-    catalog = {identity(r): r for c in countries for r in selected[c]}
-    items = []
-    for track in sorted(ids):
-        entry = {'track_id': track, 'title': catalog[track].get('title'), 'countries': {}}
-        for c in countries:
-            rows = selected[c]
-            hit = next((r for r in rows if identity(r) == track), None)
-            total = totals[c]
-            entry['countries'][c] = {'rank': hit['rank'], 'chart_size': len(rows),
-                'rank_score': (len(rows) - hit['rank'] + 1) / len(rows),
-                'chart_stream_share': hit['metric_value'] / total if total and hit.get('metric_value') is not None else None} if hit else None
-        items.append(entry)
-    return {'items': items, 'overlap': overlap, 'date': date, 'available_dates': available, 'top_n': top_n,
-            'chart_sizes': {c: len(selected[c]) for c in countries}, 'rejected': rejected,
-            'note': 'Spotify qua Kworb, cùng BXH ngày. Tỷ trọng stream chỉ trong BXH đã crawl. Ô trống là không có trong BXH, không phải 0 stream.'}
 
 
 def song_key(row):

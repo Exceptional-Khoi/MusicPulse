@@ -4,7 +4,6 @@ Ví dụ:
   python run_crawler.py --job charts                  # BXH mọi nền tảng -> Kafka
   python run_crawler.py --job playlists
   python run_crawler.py --job comments --shard-index 0 --shard-count 3 --since-hours 3
-  python run_crawler.py --job trends                  # Google Trends theo tỉnh (chậm, ~1 nhóm/45 giây)
   python run_crawler.py --job charts --sink stdout    # debug, in ra màn hình
 """
 import argparse
@@ -42,7 +41,6 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 
 import src_apple  # noqa: E402
 import src_spotify  # noqa: E402
-import src_trends  # noqa: E402
 import src_youtube  # noqa: E402
 import src_zing  # noqa: E402
 import src_country_public  # noqa: E402
@@ -57,8 +55,6 @@ JOBS = {
                ("apple_music", src_apple.crawl_charts), ("youtube", src_youtube.crawl_charts)],
     "playlists": [("zing", src_zing.crawl_playlists), ("spotify", src_spotify.crawl_playlists)],
     "comments": [("youtube", src_youtube.crawl_comments)],
-    "geo": [("youtube", src_youtube.crawl_geo)],
-    "trends": [("google_trends", src_trends.crawl_trends)],
 }
 
 

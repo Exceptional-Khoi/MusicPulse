@@ -29,7 +29,7 @@ Trên GKE, code được mount từ ConfigMap. API, Spark Streaming và Batch An
 | `music.charts`, `music.country-charts` | Hạng từ Spotify/Kworb, YouTube, Apple Music, iTunes và Zing theo các nguồn được cấu hình | Nguồn, ID BXH, thị trường, ID bài, hạng, kích thước BXH, `source_period` |
 | `music.playlists` | Bài trong playlist và thông tin playlist | Nguồn, ID bài, ID playlist, loại, vị trí và URL |
 | `music.comments` | Mẫu bình luận YouTube theo bài | ID bài/video/bình luận, thời điểm đăng, nội dung |
-| `music.trends`, `music.events` | Tín hiệu Trends và sự kiện nghe của backend | Từ khóa/khu vực/thời gian hoặc ID sự kiện/bài/hành động |
+| `music.events`, `music.trends` | Topic tương thích với checkpoint raw ingest hiện có | Kafka partition và offset để tiếp tục đọc lịch sử |
 
 `source_period` là kỳ BXH do nguồn xác nhận. `crawled_ms` là thời điểm thu thập. HDFS giữ JSON gốc và tọa độ Kafka `(topic, partition, offset)` trong Parquet. Schema thực thi nằm trong [jobs_common.py](../spark/jobs_common.py). Điểm vào crawler quốc gia nằm trong [src_country_public.py](../crawler/src_country_public.py).
 
@@ -40,10 +40,10 @@ Trên GKE, code được mount từ ConfigMap. API, Spark Streaming và Batch An
 | `ingest_raw` | Các topic được cấu hình | Parquet tại `/datalake/raw`, làm đầu vào Batch và đối soát về Kafka | 1 phút |
 | `insight_raw` | BXH, BXH quốc gia, playlist | `music-insight-raw` để kiểm tra dữ liệu gốc hoặc phục vụ API ở chế độ raw | 30 giây |
 | `comment_samples` | `music.comments` | Elasticsearch `music-comments`, tab Khán giả nói gì? chọn mẫu từ đây | Micro-batch theo trigger mặc định |
-| `rt_plays`, `rt_mentions`, `rt_charts`, `recommend` | Sự kiện nghe, bình luận hoặc BXH tùy query | View realtime và gợi ý của backend | Theo cấu hình từng query |
+| `rt_charts` | `music.charts` | BXH realtime cho API danh sách BXH | 30 giây |
 | `batch-insights` | Parquet BXH và playlist đã commit, gồm lịch sử và lượt ingest mới | Parquet theo phiên bản dưới `/views/dashboard` và index Elasticsearch theo phiên bản cho ba tab phân tích | Phút 55 mỗi 3 giờ, giờ Việt Nam |
 
-Trigger là nhịp xử lý Spark, còn thời điểm dữ liệu xuất hiện phụ thuộc lượt crawl, độ trễ pipeline và lúc Batch công bố. Hai lịch `batch-views` và `batch-similarity` cũ đã được dừng trên cụm bàn giao. Script deploy mặc định đã bỏ hai lịch này và workload nghe giả lập. Một số luồng backend vẫn đọc view đã tạo trước đó.
+Trigger là nhịp xử lý Spark. Thời điểm dữ liệu xuất hiện phụ thuộc lượt crawl, độ trễ pipeline và lúc Batch công bố. `batch-insights` là lịch Batch của dashboard. Mã nguồn và API của hai job Batch cũ đã được gỡ khỏi repo. Hai lịch cũ trên cụm bàn giao đang tạm dừng.
 
 FastAPI ở chế độ `materialized` đọc phiên bản mà alias `music-insights-batch-active` trỏ tới. Khi bấm **Khám phá**, API tính kết quả trong khoảng ngày đã chọn từ phiên bản đó. Tab bình luận đọc `music-comments` và gọi AI theo yêu cầu. [API và quy tắc bốn tính năng](09-four-features-implementation.md).
 

@@ -18,7 +18,7 @@ from batch_insight_views import (
     day_of, document, effective_us, namespace, observed_us, ordered_country_captures, playlist_capture,
 )
 from batch_retention import DashboardStore, MARKER, RUN_ID
-from insights import identity, normalize
+from insights import RETIRED_GEO_CHART, identity, normalize
 from jobs_common import LAKE, VIEWS, TOPICS, _es_request, es_write, get_spark, path_size_bytes
 
 
@@ -35,7 +35,7 @@ INDEX_MAPPING = {'properties': {
 def decode_record(value):
     try:
         row = normalize(json.loads(value))
-        if row.get('record_type') not in ('chart_entry', 'playlist_item'):
+        if row.get('record_type') not in ('chart_entry', 'playlist_item') or row.get('chart_id') == RETIRED_GEO_CHART:
             return 'ignored', None
         if observed_us(row) is None or effective_us(row) is None:
             return 'invalid', None
@@ -49,8 +49,8 @@ def decode_record(value):
 
 
 def read_input(spark, path):
-    # Parse the committed Parquet JSON envelope directly. CHART_SCHEMA in jobs_common
-    # is the legacy batch projection and omits country and source-period fields.
+    # Parse the committed Parquet JSON envelope directly to retain country
+    # and source-period fields.
     raw = spark.read.parquet(path).where(
         F.col('topic').isin(TOPICS['charts'], TOPICS['countries'], TOPICS['playlists']))
     if {'partition', 'offset'} <= set(raw.columns):

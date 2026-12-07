@@ -142,34 +142,6 @@ def test_kworb_strips_html_tags_in_counts_and_movement():
     assert rows[0]["metric_value"] == 1234.0
 
 
-def test_trends_emits_anchor_when_first_group_fails(monkeypatch):
-    import src_trends
-
-    cands = [{"track_key": f"s{i}__a", "title": f"S{i}", "artists": ["A"], "query": f"q{i}"} for i in range(6)]
-    monkeypatch.setattr(src_trends, "candidates", lambda *_: cands)
-    monkeypatch.setattr(src_trends.time, "sleep", lambda *_: None)
-
-    class FakeClient:
-        calls = 0
-
-        def compare_by_region(self, queries):
-            FakeClient.calls += 1
-            if FakeClient.calls <= 2:
-                return [{"hasData": [i == 0 for i in range(len(queries))]} for _ in range(1)]
-            if FakeClient.calls == 3:
-                raise RuntimeError("group 0 temporary failure")
-            return [
-                {"geoCode": "VN-HN", "geoName": "Ha Noi", "value": [100] + [50] * (len(queries) - 1),
-                 "hasData": [True] * len(queries)},
-                {"geoCode": "VN-SG", "geoName": "HCM", "value": [100], "hasData": [True]},  # mismatched length -> skipped
-            ]
-
-    monkeypatch.setattr(src_trends, "TrendsClient", FakeClient)
-    recs = [r for _, _, r in src_trends.crawl_trends(object(), 1_790_000_000_000)]
-    assert any(r["is_anchor"] and r["track_key"] == "s0__a" for r in recs)
-    assert all(r["geo_code"] == "VN-HN" for r in recs)
-
-
 def test_youtube_comments_deduplicates_videos_and_comment_ids(monkeypatch):
     monkeypatch.delenv("YOUTUBE_API_KEY", raising=False)
     monkeypatch.setenv("YT_COMMENT_VIDEOS", "5")

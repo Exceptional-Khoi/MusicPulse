@@ -177,6 +177,24 @@ def test_lifecycle_windows_and_latest_partial_capture(materialized, monkeypatch)
     assert len(backend.searches) > 5
 
 
+def test_lifecycle_hides_retired_geo_charts_in_raw_and_published_views(materialized):
+    national = chart('2026-11-03', ['national'])
+    geo = chart('2026-11-03', ['geo'], source='youtube', chart_id='youtube_geo_search',
+                country='ha-noi')
+    raw = insights.analyze_track_lifecycle(national + geo)
+    assert {row['title'] for row in raw['items']} == {'national'}
+
+    client, backend = materialized(national)
+    # Simulate a published generation that still contains an older geo capture.
+    when = views.observed_us(geo[0])
+    capture = {'rows': geo, 'period': '2026-11-03', 'complete': True, 'order': [when, 0]}
+    backend.docs.append(views.document('lifecycle', 'old-geo', [capture],
+                                       group_id='old-geo', when=when))
+    response = client.get('/api/insights/lifecycle?as_of=2026-11-03&days=7')
+    assert response.status_code == 200, response.text
+    assert {row['title'] for row in response.json()['items']} == {'national'}
+
+
 def test_country_votes_and_crawl_cutoff(materialized):
     rows = chart('2026-11-03', ['Tâm', 'Hai', 'Ba', 'Bốn'])
     rows += chart('2026-11-03', ['Hai', 'Tâm'], source='youtube', chart_id='daily')

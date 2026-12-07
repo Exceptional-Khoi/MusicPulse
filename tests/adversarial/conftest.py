@@ -42,10 +42,6 @@ def model():
     if mutant:
         import ast
         substitutions = {
-            'jaccard_constant': ('len(tops[a] & tops[b]) / len(tops[a] | tops[b])', '1.0'),
-            'skip_numerator': ("c['skip'] / denominator", "c['play'] / denominator"),
-            'rank_score': ("(len(rows) - hit['rank'] + 1) / len(rows)", "hit['rank'] / len(rows)"),
-            'placement': ("1 / log2(r['position'] + 1)", "1 / r['position']"),
             'lifecycle_direction': ("ranks[0] > ranks[1] > ranks[2]", "ranks[0] < ranks[1] < ranks[2]"),
         }
         before, after = substitutions[mutant]
@@ -77,9 +73,6 @@ def api_env(monkeypatch, tmp_path, source_root):
     monkeypatch.setattr(insights, 'ROOT', tmp_path)
     monkeypatch.setattr(api, 'STATIC_DIR', str(source_root/'serving/static'))
     monkeypatch.setattr(api, '_cache', {})
-    async def get_doc(*args):
-        return {'title': 'X', 'duration_s': 200, 'artists': ['Artist']}
-    monkeypatch.setattr(api, 'get_doc', get_doc)
     client = TestClient(api.app, raise_server_exceptions=False)
     return SimpleNamespace(api=api, model=insights, client=client, root=tmp_path,
                            monkeypatch=monkeypatch, httpx=httpx)
@@ -93,5 +86,5 @@ def saved_input(request):
     return remember
 
 
-# Shared by the Phase-2 ES race regression and real-service tests.
+# Shared by the real-service tests.
 from .test_adv_real_services import isolated_services

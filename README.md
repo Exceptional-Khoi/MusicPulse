@@ -13,7 +13,7 @@ Chỉ có một dashboard tại `/`, dùng `serving/static/insights.html`, `insi
 | Bản đồ âm nhạc | Tất cả quốc gia có dữ liệu trong kỳ, bài nổi bật và nguồn của từng nước |
 | Khán giả nói gì? | Cụm từ/chủ đề riêng của bài từ mẫu bình luận, kèm số lần xuất hiện và bằng chứng |
 
-Dashboard hiện có bốn tính năng trong bảng trên. Script triển khai dựng các workload thu thập, xử lý và phục vụ dashboard. Mã mô phỏng nghe và gợi ý được giữ cho các luồng backend và kiểm thử cũ.
+Dashboard hiện có bốn tính năng trong bảng trên. Script triển khai dựng các workload thu thập, xử lý và phục vụ dashboard. Mã sinh sự kiện nghe toàn quốc dùng cho kiểm thử tải.
 
 ## Bắt đầu
 
@@ -36,19 +36,16 @@ Mở http://127.0.0.1:8000. Chế độ `archive` cần dữ liệu JSONL cục 
 
 ```text
 crawler/       Crawler hiện hành và simulator → Kafka
-spark/         Ingest/streaming, batch views và similarity
+spark/         Spark Streaming và Batch Insights cho dashboard
 serving/       FastAPI, phân tích, báo cáo bình luận và dashboard
 shared/        Chuẩn hóa văn bản, metadata địa phương dùng bởi backend
-schemas/       Schema tham khảo; schema Spark thực thi ở spark/jobs_common.py
 k8s/           Manifest, profile full, checkpoint service và CronJobs
 scripts/       Deploy, update code, bootstrap và cloud test runner
 tests/         Unit/property/API/security/deployment và cloud tests opt-in
 docs/          Tài liệu hiện hành; tài liệu ý tưởng/dữ liệu mẫu có nhãn rõ
-pipeline/      Chuẩn hóa/entity resolution và phân tích offline
-local/         Công cụ chạy/nhập dữ liệu cục bộ
 ```
 
-Dashboard GKE được mở qua service `music-api`. `local/` chứa các công cụ hỗ trợ chạy thử và nạp dữ liệu cục bộ. Không đưa `.env`, kubeconfig, snapshot cluster, backup hoặc ZIP bàn giao vào Git.
+Dashboard GKE được mở qua service `music-api`. Không đưa `.env`, kubeconfig, snapshot cluster, backup hoặc ZIP bàn giao vào Git.
 
 ## Kiểm thử
 

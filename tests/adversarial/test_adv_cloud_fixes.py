@@ -37,20 +37,6 @@ def test_only_invalid_addressable_raw_records_still_reject(api_env):
     assert api_env.client.get('/api/insights/lifecycle').status_code==422
 
 
-def test_batch_checkpoint_is_run_scoped_and_cleanup_refuses_parent(source_root):
-    calls=[];context=SimpleNamespace(setCheckpointDir=calls.append)
-    module={'CKPT':'hdfs://owned/checkpoints'}
-    create=isolated_function(source_root/'spark/jobs_common.py','batch_checkpoint_dir',module)
-    first=create(SimpleNamespace(sparkContext=context),'run-a')
-    second=create(SimpleNamespace(sparkContext=context),'run-b')
-    assert first!=second and calls==[first,second]
-    delete=isolated_function(source_root/'spark/jobs_common.py','cleanup_batch_checkpoint',
-       {**module,'_fs':lambda *args:pytest.fail('Unsafe path reached filesystem')})
-    for unsafe in ('hdfs://owned/checkpoints','hdfs://owned/checkpoints/batch-views/../other',
-                   'hdfs://other/checkpoints/batch-views/run-a'):
-        with pytest.raises(ValueError):delete(object(),unsafe)
-
-
 def test_latest_bulk_uses_atomic_timestamp_guard_and_keeps_original_fields(source_root,monkeypatch):
     requests=[]
     class Response:
@@ -132,29 +118,6 @@ def test_observer_retries_reads_but_never_replays_writes(source_root,tmp_path,mo
     else:
         with pytest.raises(RuntimeError,match='TimeoutError'):h.rpc(operation)
         assert len(attempts)==1
-
-
-@pytest.mark.parametrize('concurrent_creator',[False,True])
-def test_empty_first_batch_publishes_empty_index_without_refresh_404(source_root,concurrent_creator):
-    import io
-    import urllib.error
-    exists=[False];writes=[];calls=[]
-    def request(method,path,body=None):
-        calls.append((method,path))
-        if path.endswith('/_search') or (path.endswith('/_refresh') and not exists[0]):
-            raise urllib.error.HTTPError('http://owned'+path,404,'missing index',{},io.BytesIO(b'{}'))
-        if method=='PUT':
-            exists[0]=True
-            if concurrent_creator:
-                raise urllib.error.HTTPError('http://owned'+path,400,'index exists',{},
-                   io.BytesIO(b'{"error":{"type":"resource_already_exists_exception"}}'))
-        return {}
-    fn=isolated_function(source_root/'spark/jobs_common.py','es_replace',
-        {'ES_NODES':'owned','_es_request':request,'es_write':lambda *args:writes.append(args),'json':json})
-    fn(object(),'empty-view','doc_id','run-a')
-    assert exists[0] and len(writes)==1
-    assert calls[-1]==('POST','/empty-view/_refresh')
-    assert not any('_delete_by_query' in path for _,path in calls)
 
 
 def test_webhdfs_observer_fails_over_and_revalidates_query_metadata(source_root,monkeypatch):

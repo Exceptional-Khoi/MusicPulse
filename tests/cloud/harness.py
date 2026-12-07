@@ -382,9 +382,9 @@ class Harness:
         self.exec('es-gate',['python','-c',code])
         self.trace('es_fault','INJECTED' if mode else 'RESTORED',{'mode':mode})
 
-    def batch(self,name='batch_views.py',timeout=600,expect_failure=False,*,flags=None,artifact=None):
+    def batch(self,name='batch_insights.py',timeout=600,expect_failure=False,*,flags=None,artifact=None):
         self.guard(force=True)
-        if name not in ('batch_views.py','batch_similarity.py','batch_insights.py','qa_retention.py'):raise SafetyError('Unknown test batch entrypoint')
+        if name not in ('batch_insights.py','qa_retention.py'):raise SafetyError('Unknown test batch entrypoint')
         job_name='qa-'+name.split('.')[0].replace('_','-')+'-'+str(int(time.time()))
         pod=resources(self.scope,self.source)
         driver=next(r for r in pod if r['kind']=='Deployment' and r['metadata']['name']=='speed-layer')

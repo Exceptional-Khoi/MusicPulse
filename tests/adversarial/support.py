@@ -42,7 +42,7 @@ def playlist(pid='p', position=1, day='2026-10-01', track='x', **extra):
 
 def event(eid='e', action='play', source='web', **extra):
     row = dict(record_type='event', event_id=eid, user_id='u', track_key='x', title='X',
-               province_code='ha-noi', genre='pop', source=source, action=action,
+               genre='pop', source=source, action=action,
                ts_ms=1790845200000)  # 2026-10-01 09:00 UTC
     row.update(extra)
     return row

@@ -137,7 +137,7 @@ def resources(scope,source):
     worker['spec']['template']['spec']['containers'][0]['env'].append({'name':'POD_IP','valueFrom':{'fieldRef':{'fieldPath':'status.podIP'}}})
     worker['spec']['template']['spec']['containers'][0]['readinessProbe']={'tcpSocket':{'port':8081},'periodSeconds':5,'initialDelaySeconds':10}
     driver=deployment('speed-layer',SPARK_IMAGE,['exec bash /opt/app/submit.sh speed_layer.py cloud-e2e-speed 1'],
-        memory='1536Mi',request='896Mi',cpu='500m',env={'DRIVER_MEMORY':'700m','SPEED_QUERIES':'ingest,plays,mentions,comments,charts,recommend'},
+        memory='1536Mi',request='896Mi',cpu='500m',env={'DRIVER_MEMORY':'700m','SPEED_QUERIES':'ingest,comments,charts'},
         volumes=[{'name':'code','configMap':{'name':'spark-code'}}],mounts=[{'name':'code','mountPath':'/opt/app'}])
     c=driver['spec']['template']['spec']['containers'][0];c['envFrom']=[{'configMapRef':{'name':'music-env'}}]
     c['env'].append({'name':'POD_IP','valueFrom':{'fieldRef':{'fieldPath':'status.podIP'}}})

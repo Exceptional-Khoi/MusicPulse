@@ -244,6 +244,12 @@ Cụm dùng ConfigMap mặc định có thể chạy `bash scripts/update-code.s
 | Dashboard thiếu dữ liệu | Lịch crawl, Kafka, checkpoint Spark, dữ liệu HDFS, alias Batch và khoảng ngày |
 | Phân tích bình luận lỗi | Mẫu bình luận, Secret backend và quota AI |
 
+### Cập nhật từ bản còn xử lý theo tỉnh
+
+Tạm dừng `crawl-trends` và `crawl-geo` nếu còn tồn tại, rồi chờ các Job đã bắt đầu kết thúc. Đóng gói lại crawler, API và Spark theo commit mới. Driver dùng `SPEED_QUERIES=ingest,comments,charts`. Giữ nguyên đường dẫn `/checkpoints/ingest`, `/checkpoints/insight-raw`, `/checkpoints/comment-samples` và `/checkpoints/charts`, cùng subscription Kafka của raw ingest.
+
+Đóng gói lại Batch bằng `package-batch-insights.py`. Chạy staging, kiểm tra ba API rồi công bố phiên bản mới qua alias. Các bản ghi địa phương cũ vẫn nằm trong lịch sử HDFS và được bỏ qua khi phân tích dashboard. Sau update, kiểm tra đủ bốn query Streaming, chart mới, mẫu bình luận và dữ liệu ba tab Batch. Giữ ConfigMap và revision trước để khôi phục nếu hậu kiểm lỗi.
+
 ## 11. Tạm dừng và bật lại cụm test
 
 Áp dụng cho cluster **test riêng**, profile full, một node pool `default-pool`, ba node và chưa bật autoscaling node pool như hướng dẫn dựng mới. Nếu cấu hình khác hoặc có workload chung, không chạy nguyên lệnh này. Tài liệu là quy trình thao tác, không tự tắt cluster khi đọc.
@@ -361,7 +367,7 @@ python3 - <<'PY'
 import json, os, pathlib, subprocess
 path=pathlib.Path(os.environ['MUSIC_STATE'])/'before-pause.json'
 snapshot=json.loads(path.read_text())
-retired={'batch-views','batch-similarity'}
+retired={'batch-views','batch-similarity','crawl-trends','crawl-geo'}
 for item in snapshot['items']:
     if item['kind']!='CronJob' or item['metadata']['name'] in retired: continue
     body={'spec':{'suspend':item['spec'].get('suspend',False),'startingDeadlineSeconds':600}}

@@ -23,7 +23,6 @@ TOPIC_CHARTS = os.getenv("TOPIC_CHARTS", "music.charts")
 TOPIC_PLAYLISTS = os.getenv("TOPIC_PLAYLISTS", "music.playlists")
 TOPIC_COMMENTS = os.getenv("TOPIC_COMMENTS", "music.comments")
 TOPIC_EVENTS = os.getenv("TOPIC_EVENTS", "music.events")
-TOPIC_TRENDS = os.getenv("TOPIC_TRENDS", "music.trends")
 
 UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
       "(KHTML, like Gecko) Chrome/128.0 Safari/537.36")

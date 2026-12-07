@@ -114,8 +114,8 @@ def hdfs(path,op='LISTSTATUS'):
 
 def checkpoints():
     result={}
-    for name in ['insight-raw','ingest','plays','mentions','charts','recommend']:
-        root=BASE+'/checkpoints/'+('plays-v2' if name=='plays' else name)
+    for name in ['insight-raw','ingest','comment-samples','charts']:
+        root=BASE+'/checkpoints/'+name
         try:
             files=hdfs(root+'/commits')['FileStatuses']['FileStatus']
             ids=[int(f['pathSuffix']) for f in files if f['pathSuffix'].isdigit()]

@@ -10,9 +10,8 @@ import time
 CONTEXT = 'gke_api-youtube-271308_asia-southeast1-b_music'
 NAMESPACE = 'music'
 CHECKPOINTS = {
-    'ingest_raw': 'ingest', 'insight_raw': 'insight-raw', 'rt_plays': 'plays-v2',
-    'comment_samples': 'comment-samples', 'rt_mentions': 'mentions',
-    'rt_charts': 'charts', 'recommend': 'recommend',
+    'ingest_raw': 'ingest', 'insight_raw': 'insight-raw', 'comment_samples': 'comment-samples',
+    'rt_charts': 'charts',
 }
 
 

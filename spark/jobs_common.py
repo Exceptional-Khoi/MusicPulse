@@ -2,8 +2,7 @@
 
 Đường dẫn dữ liệu (mặc định trên HDFS):
   {BASE}/datalake/raw/topic=<topic>/dt=<yyyy-MM-dd>/*.parquet   master dataset (bất biến, append-only)
-  {BASE}/views/<view>/run_id=<id>/                               batch view (giữ 3 phiên bản gần nhất)
-  {BASE}/views/_latest/<view>/                                   con trỏ tới phiên bản mới nhất
+  {BASE}/views/dashboard/<alias>/run_id=<id>/                               batch view (giữ 3 phiên bản gần nhất)
   {BASE}/checkpoints/<query>/                                    checkpoint của Structured Streaming
 """
 import json
@@ -12,9 +11,7 @@ import time
 import urllib.request
 
 from pyspark.sql import SparkSession
-from pyspark.sql import functions as F
 from pyspark.sql import types as T
-from pyspark.sql.utils import AnalysisException
 
 KAFKA_BOOTSTRAP = os.getenv("KAFKA_BOOTSTRAP", "localhost:9092")
 ES_NODES = os.getenv("ES_NODES", "")          # rỗng -> ghi JSON ra LOCAL_ES_OUT (chỉ để test cục bộ)
@@ -31,6 +28,7 @@ TOPICS = {
     "playlists": os.getenv("TOPIC_PLAYLISTS", "music.playlists"),
     "comments": os.getenv("TOPIC_COMMENTS", "music.comments"),
     "events": os.getenv("TOPIC_EVENTS", "music.events"),
+    # Preserve the raw streaming query's existing Kafka subscription and offsets.
     "trends": os.getenv("TOPIC_TRENDS", "music.trends"),
 }
 
@@ -49,11 +47,6 @@ CHART_SCHEMA = T.StructType([
     T.StructField("chart_size", _I), T.StructField("previous_rank", _I), T.StructField("metric_name", _S),
     T.StructField("metric_value", _D), T.StructField("total_plays", _L), T.StructField("total_likes", _L),
 ] + TRACK_FIELDS)
-PLAYLIST_SCHEMA = T.StructType([
-    T.StructField("record_type", _S), T.StructField("playlist_id", _S), T.StructField("playlist_name", _S),
-    T.StructField("genre_hint", _S), T.StructField("snapshot_id", _S), T.StructField("crawled_ms", _L),
-    T.StructField("position", _I),
-] + TRACK_FIELDS)
 COMMENT_SCHEMA = T.StructType([
     T.StructField("record_type", _S), T.StructField("source", _S), T.StructField("video_id", _S),
     T.StructField("crawled_ms", _L), T.StructField("track_key", _S), T.StructField("title", _S),
@@ -61,23 +54,6 @@ COMMENT_SCHEMA = T.StructType([
     T.StructField("text", _S), T.StructField("like_count", _L), T.StructField("published_ms", _L),
     T.StructField("is_reply", _B), T.StructField("author_hash", _S),
 ])
-TRENDS_SCHEMA = T.StructType([
-    T.StructField("record_type", _S), T.StructField("source", _S), T.StructField("snapshot_id", _S),
-    T.StructField("crawled_ms", _L), T.StructField("timeframe", _S), T.StructField("property", _S),
-    T.StructField("group_id", _I), T.StructField("anchor_key", _S), T.StructField("anchor_query", _S),
-    T.StructField("track_key", _S), T.StructField("title", _S), T.StructField("artists", _ARR),
-    T.StructField("query", _S), T.StructField("geo_code", _S), T.StructField("geo_name", _S),
-    T.StructField("share", _I), T.StructField("has_data", _B), T.StructField("anchor_share", _I),
-    T.StructField("anchor_has_data", _B), T.StructField("is_anchor", _B),
-])
-EVENT_SCHEMA = T.StructType([
-    T.StructField("event_id", _S), T.StructField("user_id", _S), T.StructField("province_code", _S),
-    T.StructField("track_key", _S), T.StructField("title", _S), T.StructField("artists", _ARR),
-    T.StructField("genre", _S), T.StructField("duration_ms", _L), T.StructField("source", _S),
-    T.StructField("action", _S), T.StructField("listen_ms", _L), T.StructField("ts_ms", _L),
-])
-SCHEMAS = {"charts": CHART_SCHEMA, "playlists": PLAYLIST_SCHEMA, "comments": COMMENT_SCHEMA, "events": EVENT_SCHEMA,
-           "trends": TRENDS_SCHEMA}
 
 
 def get_spark(app_name):
@@ -98,118 +74,11 @@ def get_spark(app_name):
     return spark
 
 
-def batch_checkpoint_dir(spark, run_id):
-    """Reliable, run-owned HDFS checkpoint; never share concurrent batch state."""
-    import re
-    if not re.fullmatch(r"[A-Za-z0-9_-]+", run_id):
-        raise ValueError("Invalid batch run ID")
-    path = CKPT.rstrip("/") + "/batch-views/" + run_id
-    spark.sparkContext.setCheckpointDir(path)
-    return path
-
-
-def cleanup_batch_checkpoint(spark, path):
-    prefix = CKPT.rstrip("/") + "/batch-views/"
-    suffix = path.removeprefix(prefix)
-    import re
-    if not path.startswith(prefix) or not re.fullmatch(r"[A-Za-z0-9_-]+", suffix):
-        raise ValueError("Refusing checkpoint cleanup outside this batch run")
-    fs, target = _fs(spark, path)
-    fs.delete(target, True)
-
-
-# ------------------------------------------------------------------ UDF (textnorm được gửi kèm qua --py-files)
-def province_udf():
-    from textnorm import match_provinces
-    return F.udf(lambda t: match_provinces(t) if t else [], T.ArrayType(T.StringType()))
-
-
-MENTION_TYPE = T.ArrayType(T.StructType([T.StructField("province_code", T.StringType()),
-                                         T.StructField("kind", T.StringType())]))
-
-
-def mention_udf():
-    """(text, title) -> [(tỉnh, 'self'|'mention')]; đã loại credit/lời bài hát và tỉnh nằm trong tên bài."""
-    from textnorm import find_province_mentions
-    return F.udf(lambda text, title: [{"province_code": c, "kind": k} for c, k in find_province_mentions(text, title or "")],
-                 MENTION_TYPE)
-
-
-def mention_weight_col(kind_col="kind"):
-    from textnorm import MENTION_WEIGHT
-    return F.when(F.col(kind_col) == "self", F.lit(MENTION_WEIGHT["self"])).otherwise(F.lit(MENTION_WEIGHT["mention"]))
-
-
-def genre_udf():
-    from textnorm import genre_bucket
-    return F.udf(lambda g, t, a: genre_bucket(g or [], t or "", a or []), T.StringType())
-
-
-def norm_udf():
-    from textnorm import norm_text
-    return F.udf(lambda t: norm_text(t) if t else "", T.StringType())
-
-
-def slug_list_udf():
-    from textnorm import slug
-    return F.udf(lambda arr: [slug(a) for a in (arr or []) if a], T.ArrayType(T.StringType()))
-
-
-def provinces_df(spark):
-    from provinces import PROVINCES
-    rows = [(p["code"], p["name"], p["region"], p["subregion"], float(p["lat"]), float(p["lon"]), float(p["population"]))
-            for p in PROVINCES]
-    return spark.createDataFrame(rows, "province_code string, province_name string, region string, subregion string, "
-                                       "lat double, lon double, population double")
-
-
-def old_provinces_df(spark):
-    """63 tỉnh cũ (mã ISO của Google Trends) -> tỉnh mới + dân số, để gộp số liệu Trends."""
-    from provinces import OLD_PROVINCES
-    return spark.createDataFrame([(iso, name, new, float(pop)) for iso, name, new, pop in OLD_PROVINCES],
-                                 "geo_code string, old_name string, province_code string, old_population double")
-
-
 # ------------------------------------------------------------------ đọc master dataset
-def read_raw(spark, topic_name):
-    """Đọc 1 topic trong master dataset và parse JSON theo schema."""
-    schema = SCHEMAS[topic_name]
-    try:
-        raw = spark.read.parquet(LAKE + "/raw").where(F.col("topic") == TOPICS[topic_name])
-    except AnalysisException as exc:
-        if getattr(exc, 'getErrorClass', lambda: None)() != 'PATH_NOT_FOUND':
-            raise
-        empty = T.StructType(schema.fields + [T.StructField("kafka_ts", T.TimestampType()), T.StructField("dt", _S)])
-        return spark.createDataFrame([], empty)
-    return (raw.select(F.from_json("value", schema).alias("v"), "kafka_ts", "dt")
-            .select("v.*", "kafka_ts", "dt"))
-
-
-# ------------------------------------------------------------------ batch views (có phiên bản)
 def _fs(spark, path):
     jvm = spark.sparkContext._jvm
     p = jvm.org.apache.hadoop.fs.Path(path)
     return p.getFileSystem(spark.sparkContext._jsc.hadoopConfiguration()), p
-
-
-def write_view(spark, df, name, run_id, keep=3):
-    df.write.mode("overwrite").parquet(f"{VIEWS}/{name}/run_id={run_id}")
-    spark.createDataFrame([(run_id,)], "run_id string").coalesce(1).write.mode("overwrite").json(f"{VIEWS}/_latest/{name}")
-    fs, p = _fs(spark, f"{VIEWS}/{name}")
-    runs = sorted(s.getPath().getName() for s in fs.listStatus(p) if s.getPath().getName().startswith("run_id="))
-    for old in runs[:-keep]:
-        fs.delete(spark.sparkContext._jvm.org.apache.hadoop.fs.Path(f"{VIEWS}/{name}/{old}"), True)
-
-
-def read_view(spark, name):
-    try:
-        rid = spark.read.json(f"{VIEWS}/_latest/{name}").first()["run_id"]
-        return spark.read.parquet(f"{VIEWS}/{name}/run_id={rid}")
-    except Exception as exc:
-        code = getattr(exc, 'getErrorClass', lambda: None)()
-        if isinstance(exc, FileNotFoundError) or code in ('PATH_NOT_FOUND', 'TABLE_OR_VIEW_NOT_FOUND'):
-            return None
-        raise
 
 
 def path_size_bytes(spark, path):
@@ -300,52 +169,6 @@ def _es_request(method, path, body=None):
                                  headers={"Content-Type": "application/json"})
     with urllib.request.urlopen(req, timeout=60) as r:
         return json.loads(r.read().decode() or "{}")
-
-
-def es_replace(df, index, id_col, run_id):
-    """Delete only generations observed BEFORE this write, never an unseen newer run.
-
-    This is not an atomic view swap: readers may still observe an in-progress batch.
-    A stale cleanup cannot delete a concurrently published generation, including a
-    document overwritten between the delete query snapshot and its execution.
-    """
-    from urllib.error import HTTPError
-    previous = []
-    if ES_NODES:
-        try:
-            response = _es_request('POST', f'/{index}/_search', {
-                'size': 0, 'aggs': {'runs': {'terms': {'field': 'run_id', 'size': 10000}}}})
-            runs = response['aggregations']['runs']
-            if runs.get('sum_other_doc_count', 0):
-                raise ValueError('Too many generations for safe replacement cleanup')
-            previous = [b['key'] for b in runs['buckets'] if b['key'] != run_id]
-        except HTTPError as exc:
-            if exc.code != 404:
-                raise
-    es_write(df, index, id_col)
-    if ES_NODES:
-        try:
-            _es_request("POST", f"/{index}/_refresh")
-        except HTTPError as exc:
-            if exc.code != 404:
-                raise
-            # The Spark connector does not create an index for an empty frame.
-            # A valid empty view must publish successfully on its first run too.
-            try:
-                _es_request("PUT", f"/{index}", {})
-            except HTTPError as created:
-                if created.code != 400:
-                    raise
-                try:
-                    kind = json.loads(created.read()).get('error', {}).get('type')
-                except (ValueError, AttributeError):
-                    raise created
-                if kind != 'resource_already_exists_exception':
-                    raise
-            _es_request("POST", f"/{index}/_refresh")
-        if previous:
-            _es_request("POST", f"/{index}/_delete_by_query?conflicts=proceed&refresh=true",
-                        {'query': {'terms': {'run_id': previous}}})
 
 
 def es_put(index, doc_id, doc):
