@@ -18,7 +18,11 @@ import threading
 import time
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path[:0] = [str(ROOT / "tmp/crawl-deps"), str(ROOT / "crawler"), str(ROOT / "shared")]
+sys.path[:0] = [
+    str(Path(__file__).with_name("source-surveys")),
+    str(ROOT / "crawler"),
+    str(ROOT / "shared"),
+]
 
 import requests
 

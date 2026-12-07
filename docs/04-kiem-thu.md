@@ -37,6 +37,8 @@ Dùng `scripts/run-cloud-tests.py --help`, đọc `tests/CLOUD_TEST_ENVIRONMENT.
 - Snapshot không giữ nhiều bản sao JSON; test kiểm tra allocation và tie order độc lập.
 - Untrusted text được kiểm tra ở DOM; asset dashboard cũ, `/legacy` và traversal phải 404.
 
-Lượt cloud có giới hạn ngày 10/11/2026: hai request countries/lifecycle cùng một pod đều 200, peak cgroup khoảng 642,5MiB/1GiB, không restart trong khoảng 80 giây. Đây không phải SLA hay soak test. Chi tiết và giới hạn ở [bản cập nhật hiện tại](16-cap-nhat-music-pulse-2026-11-10.md).
+Lượt kiểm tra GKE ngày 06/12/2026 ghi nhận cả ba API Batch trả HTTP 200 với cùng phiên bản. API danh sách bài có bình luận cũng trả HTTP 200. Phép kiểm tra này bao phủ truy vấn dashboard và danh sách bình luận.
 
-CI chạy toàn suite offline, compile và bash syntax. Coverage cao hoặc một lần toàn test PASS không chứng minh production-ready; còn cần materialized views, kiểm thử dài hạn và đánh giá chất lượng nhãn AI.
+Bàn giao Direction 1 lưu bằng chứng về lần Spark driver phục hồi và đối soát `472/472` offset trong tập đo, thử nghiệm Kafka → HDFS với `600/600` sự kiện ở mỗi cấu hình một và hai worker, cùng kiểm tra đưa alias về phiên bản Batch trước. Xem tài liệu chi tiết tại commit `55fd5e0` khi cần đối chiếu các phép đo lịch sử.
+
+CI chạy toàn suite offline, compile và kiểm tra syntax Bash. Độ ổn định dài hạn, phục hồi lỗi dịch vụ thật và chất lượng nhãn AI cần bằng chứng riêng.

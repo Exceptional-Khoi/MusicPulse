@@ -4,6 +4,7 @@ __pycache__/
 venv/
 .venv/
 out/
+/output/
 *.log
 .ivy2/
 spark-warehouse/

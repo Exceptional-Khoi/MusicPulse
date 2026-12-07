@@ -8,7 +8,7 @@ import sys
 from types import SimpleNamespace
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "crawler"))
+sys.path.insert(0, str(Path(__file__).with_name("source-surveys")))
 from survey_audit_asian import NCT_URL, _nct
 from survey_audit_western import (
     BANDCAMP_INITIAL, AUDIOMACK_PAGE, SOUNDCLOUD_PAGE,

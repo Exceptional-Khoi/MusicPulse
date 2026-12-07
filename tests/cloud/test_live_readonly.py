@@ -91,8 +91,21 @@ def test_live_worker_stability_precondition(live):
 
 @case('RO-006','Latest actual scheduled batch completes rather than exhausting retries',6,kind='integration',services='Kubernetes,Spark,HDFS',timeout=60)
 def test_live_scheduled_batch_completion(live):
+    cron_json = live.kube('get', 'cronjob', 'batch-insights', '-n', live.live_namespace,
+                         '--ignore-not-found', '-o', 'json')
+    if not cron_json.strip():
+        pytest.skip('BLOCKED: Batch Analytics CronJob is not deployed')
+    cron_uid = json.loads(cron_json)['metadata']['uid']
     jobs=json.loads(live.kube('get','jobs','-n',live.live_namespace,'-o','json'))['items']
-    jobs=sorted([j for j in jobs if j['metadata']['name'].startswith('batch-views-')],key=lambda j:j['metadata']['creationTimestamp'])
+    jobs = sorted(
+        (
+            job for job in jobs
+            if job['metadata'].get('annotations', {}).get('cronjob.kubernetes.io/instantiate') != 'manual'
+            and any(owner.get('kind') == 'CronJob' and owner.get('uid') == cron_uid
+                    for owner in job['metadata'].get('ownerReferences', []))
+        ),
+        key=lambda job: job['metadata']['creationTimestamp'],
+    )
     if not jobs:pytest.skip('BLOCKED: no scheduled batch evidence')
     latest=jobs[-1];status=latest.get('status',{});name=latest['metadata']['name']
     live.trace('scheduled_batch','OBSERVED',{'name':name,'uid':latest['metadata']['uid'],'status':status})

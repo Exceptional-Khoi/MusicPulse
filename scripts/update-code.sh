@@ -22,7 +22,7 @@ kubectl -n "$NS" patch configmap dashboard-static --type=merge \
   -p '{"data":{"index.html":null,"app.js":null,"style.css":null}}'
 
 if [ "${1:-}" != "--no-restart" ]; then
-  for r in deployment/speed-layer deployment/music-api statefulset/listener-sim; do
+  for r in deployment/speed-layer deployment/music-api; do
     kubectl -n "$NS" get "$r" >/dev/null 2>&1 && kubectl -n "$NS" rollout restart "$r"
   done
   echo "CronJob (crawler, batch) tự dùng code mới ở lần chạy kế tiếp."

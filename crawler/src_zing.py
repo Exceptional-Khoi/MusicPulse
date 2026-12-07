@@ -10,7 +10,7 @@ import hmac
 import logging
 import os
 import time
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 
 from common import TOPIC_CHARTS, TOPIC_PLAYLISTS, chart_entry, playlist_item, track_fields
 
@@ -53,6 +53,9 @@ class ZingClient:
     def chart_home(self):
         return self.get("/api/v2/page/get/chart-home")
 
+    def week_chart(self, chart_id, week, year):
+        return self.get("/api/v2/page/get/week-chart", id=chart_id, week=week, year=year)
+
     def song_info(self, song_id):
         return self.get("/api/v2/song/get/info", id=song_id)
 
@@ -75,13 +78,31 @@ def _track(item, genres=None):
     )
 
 
+def weekly_chart_period(chart):
+    """Use the published week and date boundaries together to identify an edition."""
+    year, week = chart.get("year"), chart.get("week")
+    if type(year) is not int or type(week) is not int:
+        return {}
+    try:
+        start = date.fromisocalendar(year, week, 1)
+        end = date.fromisocalendar(year, week, 7)
+    except ValueError:
+        return {}
+    if chart.get("startDate") != start.strftime("%d/%m") or chart.get("endDate") != end.strftime("%d/%m"):
+        return {}
+    return dict(period_type="weekly", source_period=end.isoformat(),
+                chart_period_start=start.isoformat(), chart_period_end=end.isoformat())
+
+
 def crawl_charts(session, crawled_ms):
     """BXH #zingchart realtime (100), BXH tuần Việt Nam (40), BXH nhạc mới."""
     z = ZingClient(session)
     home = z.chart_home()
+    weekly = home.get("weekChart", {}).get("vn", {})
+    period = weekly_chart_period(weekly)
     lists = [
         ("zing_realtime", home["RTChart"]["items"], "score"),
-        ("zing_week_vn", home.get("weekChart", {}).get("vn", {}).get("items", []), None),
+        ("zing_week_vn", weekly.get("items", []), None),
         ("zing_new_release", (home.get("newRelease") or {}).get("items", []) if isinstance(home.get("newRelease"), dict)
          else (home.get("newRelease") or []), None),
     ]
@@ -107,10 +128,13 @@ def crawl_charts(session, crawled_ms):
             moved = it.get("rakingStatus")  # >0: tăng hạng, <0: giảm hạng
             prev = rank + moved if isinstance(moved, int) and moved != 0 else (rank if moved == 0 else None)
             t = _track(it, genres)
-            yield TOPIC_CHARTS, t["track_key"], chart_entry(
+            record = chart_entry(
                 chart_id, crawled_ms, rank, n, t, previous_rank=prev,
                 metric_name=metric, metric_value=it.get("score") if metric else None,
                 total_plays=info.get("listen"), total_likes=info.get("like"))
+            if chart_id == "zing_week_vn":
+                record.update(period)
+            yield TOPIC_CHARTS, t["track_key"], record
     log.info("zing charts: %s", {c: len(i) for c, i, _ in lists})
 
 

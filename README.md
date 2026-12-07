@@ -13,17 +13,14 @@ Chỉ có một dashboard tại `/`, dùng `serving/static/insights.html`, `insi
 | Bản đồ âm nhạc | Tất cả quốc gia có dữ liệu trong kỳ, bài nổi bật và nguồn của từng nước |
 | Khán giả nói gì? | Cụm từ/chủ đề riêng của bài từ mẫu bình luận, kèm số lần xuất hiện và bằng chứng |
 
-Dashboard demo, ba asset giao diện cũ và các hướng dẫn bàn giao trùng phiên bản đã được xóa. Không còn tab play/skip/like hoặc gợi ý trên giao diện hiện tại. Các tác vụ mô phỏng nghe, batch và recommendation còn trong backend để duy trì pipeline; không coi chúng là tính năng dashboard.
+Dashboard hiện có bốn tính năng trong bảng trên. Script triển khai dựng các workload thu thập, xử lý và phục vụ dashboard. Mã mô phỏng nghe và gợi ý được giữ cho các luồng backend và kiểm thử cũ.
 
 ## Bắt đầu
 
-- [Dựng trên tài khoản Google Cloud khác](docs/15-trien-khai-tai-khoan-gcp-khac.md).
-- [Deploy local/GKE và cập nhật code](docs/03-trien-khai.md).
-- [Tạm dừng/bật lại GKE](docs/17-tam-dung-va-bat-lai-gke.md).
+- [Kiến trúc và dữ liệu Music Pulse](docs/02-kien-truc.md).
+- [Dựng mới, triển khai Batch, mở web, cập nhật và tạm dừng GKE](docs/03-trien-khai.md).
 - [API và cách tính bốn tính năng](docs/09-four-features-implementation.md).
-- [Kiến trúc hiện hành](docs/02-kien-truc.md).
 - [Kiểm thử và giới hạn kiểm chứng](docs/04-kiem-thu.md).
-- [Bản sửa giao diện, crawler và OOM ngày 10/11/2026](docs/16-cap-nhat-music-pulse-2026-11-10.md).
 
 Chạy riêng API với archive cục bộ bằng PowerShell, sau khi đã tạo virtual environment:
 
@@ -33,7 +30,7 @@ $env:INSIGHT_BACKEND = 'archive'
 .\.venv\Scripts\python.exe -m uvicorn api:app --app-dir serving --host 127.0.0.1 --port 8000
 ```
 
-Mở http://127.0.0.1:8000. Archive/dữ liệu crawl không được commit nên checkout mới có thể chưa có dữ liệu; ứng dụng không tự dựng số liệu giả. Chế độ cloud dùng `INSIGHT_BACKEND=elasticsearch`. Báo cáo bình luận cần OpenAI key ở backend; các tab còn lại không cần khóa đó.
+Mở http://127.0.0.1:8000. Chế độ `archive` cần dữ liệu JSONL cục bộ. Cụm GKE bàn giao chạy `INSIGHT_BACKEND=materialized` từ phiên bản Batch Analytics trong repo. Báo cáo bình luận cần OpenAI key ở backend.
 
 ## Cấu trúc
 
@@ -47,12 +44,11 @@ k8s/           Manifest, profile full, checkpoint service và CronJobs
 scripts/       Deploy, update code, bootstrap và cloud test runner
 tests/         Unit/property/API/security/deployment và cloud tests opt-in
 docs/          Tài liệu hiện hành; tài liệu ý tưởng/dữ liệu mẫu có nhãn rõ
-crawlers/      Bộ thu thập offline, được pipeline/test dùng
 pipeline/      Chuẩn hóa/entity resolution và phân tích offline
 local/         Công cụ chạy/nhập dữ liệu cục bộ
 ```
 
-Không dùng `run_all.py`/`local/` như cách mở dashboard GKE; đây là công cụ offline. Không đưa `.env`, kubeconfig, snapshot cluster, backup hoặc ZIP bàn giao vào Git.
+Dashboard GKE được mở qua service `music-api`. `local/` chứa các công cụ hỗ trợ chạy thử và nạp dữ liệu cục bộ. Không đưa `.env`, kubeconfig, snapshot cluster, backup hoặc ZIP bàn giao vào Git.
 
 ## Kiểm thử
 

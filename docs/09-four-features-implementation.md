@@ -1,30 +1,30 @@
 # Bốn tính năng đang phục vụ
 
-Cập nhật 10/11/2026. Đây là hợp đồng hiện tại của dashboard; [tài liệu ý tưởng 07](07-y-tuong-phan-tich-du-lieu-crawl.md) là thiết kế ban đầu, không phải danh sách màn hình đang chạy.
+Hợp đồng dashboard đã đối chiếu trên GKE ngày 06/12/2026. Ba tab đầu đọc dữ liệu Batch ở chế độ `materialized` và trả phiên bản trong `data.version`. Xem [luồng xử lý dữ liệu](02-kien-truc.md).
 
 ## Endpoint và dữ liệu
 
 | UI | Endpoint | Dữ liệu chính |
 |---|---|---|
-| Thứ hạng bài hát | `GET /api/insights/lifecycle` | `chart_entry` theo nguồn/BXH/capture/kỳ nguồn |
-| Bài hát trong playlist | `GET /api/insights/playlists` | `playlist_item`, metadata tên/link/vị trí/loại |
-| Bản đồ âm nhạc | `GET /api/insights/countries` | BXH đủ hạng trong khoảng source period, nhiều nguồn |
+| Thứ hạng bài hát | `GET /api/insights/lifecycle` | Lịch sử `chart_entry` theo nguồn, BXH, lần chụp và kỳ nguồn |
+| Bài hát trong playlist | `GET /api/insights/playlists` | `playlist_item` với tên, link, vị trí và loại playlist |
+| Bản đồ âm nhạc | `GET /api/insights/countries` | Điểm xếp hạng theo ngày, nước và nguồn |
 | Khán giả nói gì? | `GET /api/comments/tracks`, `POST /api/comments/report` | Bình luận đã chọn theo bài/khoảng ngày/sort |
 
 Dashboard không có tab phản hồi nghe hoặc nút gửi `/api/listen`. Không diễn giải thao tác mở link nghe thành thời lượng phát nhạc. `/legacy`, `/static/index.html`, `/static/app.js`, `/static/style.css` không thuộc giao diện bàn giao.
 
 ## Quy tắc chính
 
-- **Vòng đời:** ba kỳ nguồn xác định để phân loại tăng/giảm/ổn định/dao động. Crawl nhiều lần cùng kỳ không tạo thêm kỳ. Chỉ xác nhận rời BXH khi kỳ tiếp theo đủ hạng và không có bài đó.
+- **Vòng đời.** Nhóm theo định danh bài trong từng BXH. So ba kỳ nguồn xác định gần nhất để phân loại. Hạng `30 → 20 → 10` là tăng hạng, `10 → 20 → 30` là giảm hạng. Khi hạng đảo chiều hoặc đứng yên, biên độ tối đa ba hạng được coi là ổn định. Biên độ lớn hơn là biến động. Crawl nhiều lần cùng kỳ chỉ thêm quan sát. Trạng thái **Rời BXH** được ưu tiên khi kỳ xác định mới nhất sau lần cuối thấy bài có đủ hạng và vắng bài.
 - **Playlist:** đếm playlist ID khác nhau trong từng nguồn cho một bài trong cửa sổ; gồm editorial, genre collection, unknown và chart mirror. Hiện link có thật/canonical của nguồn, không đoán Zing slug. Kết quả là quan sát membership, không phải chứng minh playlist gây tăng hạng. `analyze_playlist_exposure` là hàm legacy có test riêng, không phải bảng hiện tại.
-- **Quốc gia:** mọi nước có dữ liệu hiện cùng lúc; bấm nước chỉ mở chi tiết. Tính điểm thứ hạng theo nguồn/ngày quan sát, dùng chart đủ hạng. Thiếu dữ liệu không phải 0. Các nguồn không cùng quần thể; iTunes Store không phải stream. Jaccard ở `compare_country_tastes` là hàm phân tích legacy, không phải response của bản đồ.
+- **Quốc gia.** Mọi nước có dữ liệu hiện cùng lúc. Bấm nước để mở chi tiết. Trong một BXH, điểm của bài bằng `(N − r + 1) / N`, với `N` là kích thước BXH và `r` là hạng bài. Mỗi nguồn đóng góp điểm cao nhất của bài trong ngày. Điểm ngày chia cho số nguồn có BXH tại nước đó và điểm kỳ chia tiếp theo số ngày có dữ liệu. Bài có điểm kỳ cao nhất đứng đầu nước. Chỉ dùng BXH đủ hạng. Các nguồn đo những nhóm người dùng khác nhau, nên điểm thể hiện vị trí tương đối trên các BXH được quan sát.
 - **Bình luận:** giới hạn mẫu, ngữ cảnh theo bài, structured output, tần suất keyword tính lại từ văn bản. Không dùng nhãn chung để lấp chỗ trống; mô tả chỉ áp dụng cho mẫu. Quota/cache theo SQLite từng pod; cần OpenAI key backend.
 
 ## Chế độ chạy và an toàn
 
-`INSIGHT_BACKEND=archive` đọc các JSONL trong các thư mục archive được cấu hình; dữ liệu mẫu không commit và không đổi timestamp để giả realtime. `INSIGHT_BACKEND=elasticsearch` đọc index pipeline, không tự fallback archive khi ES lỗi.
+`INSIGHT_BACKEND=materialized` đọc phiên bản Batch qua alias `music-insights-batch-active`. `INSIGHT_BACKEND=elasticsearch` đọc `music-insight-raw` để khởi tạo hoặc đối soát. `INSIGHT_BACKEND=archive` dùng JSONL cục bộ có timestamp gốc.
 
-API lọc type/time ở ES, giữ legacy envelope chưa index metadata đọc được qua normalizer. Raw cap 200.000 vẫn áp dụng; vượt cap trả 422. Query/schema không hợp lệ trả 400/422, dependency không đọc được trả lỗi kiểm soát. Có một tác vụ lịch sử nặng mỗi process để giảm OOM; cold latency vẫn đáng kể.
+Raw có trần 200.000 bản ghi đã lọc theo tính năng và thời gian. Materialized có ngân sách riêng theo nhóm và kích thước phản hồi. Vượt giới hạn trả 422. Nếu ES hoặc phiên bản Batch chưa sẵn sàng, API trả lỗi kiểm soát.
 
 Streaming đưa charts/playlists/country vào `music-insight-raw`, bình luận vào `music-comments`; các raw topics vẫn được ingest vào HDFS. Events/simulator đi luồng backend riêng, không trộn vào raw insight hiện tại.
 

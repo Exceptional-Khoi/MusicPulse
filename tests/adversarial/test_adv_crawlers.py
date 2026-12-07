@@ -6,7 +6,7 @@ from types import SimpleNamespace
 import pytest
 import requests
 
-from .support import case, Response, Session, kworb_html, load_file, isolated_function
+from .support import case, Response, Session, kworb_html
 
 
 @case('E01','Every source refuses HTTP errors without emitting fabricated records',technique='mocked HTTP/fault-injection',priority='P0',
@@ -194,21 +194,3 @@ def test_jsonl_path_traversal(tmp_path):
         except (ValueError,OSError):pass
     finally:sink.close()
     assert not (tmp_path/'outside.jsonl').exists()
-
-
-@case('E13','Legacy fallback records must identify themselves as synthetic',technique='legacy/fault-injection',priority='P1',
-      inputs='Legacy Apple CLI network failure with no API key',expected='Synthetic provenance or nonzero failure; never ordinary apple_music records')
-def test_legacy_fallback_provenance(source_root,monkeypatch,tmp_path):
-    import argparse,os,requests
-    import datetime,hashlib
-    legacy=load_file(source_root/'crawlers/common.py','qa_legacy_common')
-    target=source_root/'crawlers/apple_music_charts.py';captured=[]
-    base={'base_record':legacy.base_record}
-    fallback=isolated_function(target,'get_fallback_sample',base)
-    ns={'argparse':argparse,'os':os,'requests':requests,'load_dotenv':lambda:None,
-        'fetch_rss_charts':lambda *a:(_ for _ in ()).throw(requests.Timeout('injected')),
-        'get_fallback_sample':fallback,'write_jsonl':lambda name,rows:captured.extend(rows)}
-    monkeypatch.delenv('APPLE_MUSIC_DEVELOPER_TOKEN',raising=False)
-    monkeypatch.setattr('sys.argv',['apple','--storefront','vn'])
-    isolated_function(target,'main',ns)()
-    assert not captured or all(r.get('synthetic') or r.get('provenance')=='synthetic' for r in captured)

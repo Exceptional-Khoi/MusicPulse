@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Check verified local historical captures through the production Spark projection."""
 import argparse
-from collections import defaultdict
+from collections import Counter, defaultdict
 from datetime import date, timedelta
 from hashlib import sha256
 import json
@@ -22,6 +22,9 @@ from pyspark.sql import SparkSession
 from batch_insight_views import lifecycle_group
 from batch_insights import decode_record, project_views
 
+PROVIDERS = {'spotify_kworb', 'youtube_kworb', 'itunes_rss', 'apple_music_rss',
+             'apple_music_chartive', 'youtube_chartive', 'zing'}
+
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
@@ -32,22 +35,23 @@ def main():
     start = plan['pilot_start'] if plan['stage'] == 'pilot' else plan['start']
     first, last = date.fromisoformat(start), date.fromisoformat(plan['end'])
     target = [(first + timedelta(days=i)).isoformat() for i in range((last - first).days + 1)]
-    weekly_last = {row['requested_period'] for row in plan['entries']
-                   if row['source']=='spotify_kworb' and row['period_type']=='weekly'}
+    weekly_last = {(row['source'], row['requested_period']) for row in plan['entries']
+                   if row['source'] in {'spotify_kworb', 'zing'} and row['period_type']=='weekly'
+                   and plan['start'] <= row['requested_start'] <= row['requested_period'] <= plan['end']}
     records = []
     expected = set()
     for entry in plan['entries']:
         country = entry['country']
         period = entry['requested_period']
         provider = entry['source']
-        period_scope = weekly_last if entry['period_type']=='weekly' else target
-        if entry['status'] != 'SUCCESS' or not entry.get('file') or period not in period_scope:
+        in_scope = (provider, period) in weekly_last if entry['period_type']=='weekly' else period in target
+        if entry['status'] != 'SUCCESS' or not entry.get('file') or not in_scope:
             continue
         if (plan['stage'] == 'expand') == (country == 'VN'):
             continue
         root = args.manifest.parent.resolve()
         file = (root / entry['file']).resolve()
-        if provider not in {'spotify_kworb', 'youtube_kworb', 'itunes_rss', 'apple_music_rss'} or file.parent != root / provider:
+        if provider not in PROVIDERS or file.parent != root / provider:
             raise ValueError('Capture outside the fixed archive directory')
         content = file.read_bytes()
         if sha256(content).hexdigest() != entry['sha256']:
@@ -81,12 +85,24 @@ def main():
             if country == 'VN' and period_type == 'daily':
                 vn_daily[provider].add(period)
         complete_series = sorted(provider for provider, days in vn_daily.items() if days == set(target))
+        analysis = defaultdict(Counter)
+        examples = {}
+        with_three_periods = 0
+        for group in lifecycle.values():
+            for item in lifecycle_group(group):
+                analysis[item['data_provider']][item['status']] += 1
+                with_three_periods += item['periods'] >= 3
+                if item['periods'] >= 3 and item['status'] not in examples:
+                    examples[item['status']] = {
+                        'title': item['title'], 'provider': item['data_provider'],
+                        'ranks': [(row['period'], row['rank']) for row in item['history'][-3:]],
+                    }
         report = {'spark_version': spark.version, 'verified_stage': plan['stage'],
                   'requested_vn_days': target, 'verified_periods': sorted(complete),
                   'records': len(records), 'view_docs': len(docs),
                   'complete_vn_daily_series': complete_series,
-                  'tracks_with_three_periods': sum(item['periods'] >= 3 for group in lifecycle.values()
-                                                   for item in lifecycle_group(group))}
+                  'tracks_with_three_periods': with_three_periods, 'statuses_by_provider': analysis,
+                  'examples': examples}
         args.output.write_text(json.dumps(report, indent=2), encoding='utf8')
         print(json.dumps(report))
     finally:

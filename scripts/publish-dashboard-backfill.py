@@ -11,18 +11,22 @@ import sqlite3
 import sys
 import time
 import runpy
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'crawler'))
 from country_markets import configured_country_markets
 
 TOPIC = 'music.country-charts'
-PROVIDERS = {'spotify_kworb', 'youtube_kworb', 'youtube_charts', 'zing', 'apple_music_rss', 'itunes_rss'}
 PRODUCTION = 'gke_api-youtube-271308_asia-southeast1-b_music'
+CHARTIVE_PATHS = {
+    'apple_music_chartive': '/charts/apple-music-top-songs-vn',
+    'youtube_chartive': '/charts/youtube-most-popular-music-vn',
+}
 ALLOWED_HOSTS = {
     'spotify_kworb': {'kworb.net','www.kworb.net'}, 'youtube_kworb': {'kworb.net','www.kworb.net'},
     'youtube_charts': {'charts.youtube.com'}, 'zing': {'zingmp3.vn'},
     'apple_music_rss': {'rss.marketingtools.apple.com'}, 'itunes_rss': {'itunes.apple.com'},
+    **{provider: {'chartive.adaptivemind.tech'} for provider in CHARTIVE_PATHS},
 }
 
 
@@ -61,6 +65,46 @@ def snapshots(evidence):
     return by_period
 
 
+def dated_source_evidence(root, entry, rows):
+    """Verify the original ranked edition when a chart publishes ranks only."""
+    provider, country, edition, day = entry_key(entry)
+    evidence = entry.get('source_evidence')
+    if provider not in CHARTIVE_PATHS and not (provider == 'zing' and evidence):
+        return False
+    if not isinstance(evidence, dict) or evidence.get('url') != entry['source_url'] or country != 'VN':
+        raise ValueError('Rank-only capture lacks matching VN source evidence')
+    path = (root / evidence['file']).resolve()
+    if path != root / 'source' / f'{provider}-{day}.raw':
+        raise ValueError('Rank-only snapshot is outside the original response directory')
+    raw = path.read_bytes()
+    if sha256(raw).hexdigest() != evidence.get('sha256'):
+        raise ValueError('Original ranked snapshot checksum mismatch')
+    if any(row.get('source_evidence') != evidence or row.get('source_url') != evidence['url'] for row in rows):
+        raise ValueError('Capture rows disagree with the original source evidence')
+    parsed = urlsplit(evidence['url'])
+    query = parse_qs(parsed.query)
+    collector = runpy.run_path(str(Path(__file__).with_name('backfill-vn-chart-sources.py')))
+    if provider in CHARTIVE_PATHS:
+        if edition != 'daily' or parsed.path != CHARTIVE_PATHS[provider] or query != {'date': [day]}:
+            raise ValueError('Archive URL does not address the verified daily edition')
+        ranked = collector['edition_rows'](raw.decode('utf-8'), provider, day)
+    else:
+        chart = json.loads(raw)
+        period = collector['weekly_chart_period'](chart)
+        if (parsed.path != '/api/v2/page/get/week-chart' or set(query) != {'id', 'week', 'year'}
+                or query['week'] != [str(chart.get('week'))] or query['year'] != [str(chart.get('year'))]
+                or chart.get('type') != 'song' or chart.get('country') != 'vn'
+                or edition != 'weekly' or period.get('source_period') != day
+                or period.get('chart_period_start') != entry.get('requested_start')):
+            raise ValueError('Official Zing response does not establish the requested weekly edition')
+        ranked = [(rank, collector['_track'](item)) for rank, item in enumerate(chart['items'][:20], 1)]
+    expected = [(rank, track['platform_id'], track['title']) for rank, track in ranked]
+    observed = [(r['rank'], r['platform_id'], r['title']) for r in rows]
+    if observed != expected or any(r.get('metric_value') is not None for r in rows):
+        raise ValueError('Top 20 differs from the verified source or adds an unreported metric')
+    return True
+
+
 def validate_archive(root, entry):
     provider,country,edition,day=entry_key(entry)
     if (edition not in ('daily','weekly') or day!=entry.get('verified_source_period')
@@ -96,6 +140,7 @@ def validate_archive(root, entry):
         # The earlier lifecycle export omitted this field. A complete ranked
         # chart still identifies the kind, while source dates are never filled in.
         row['record_type']='chart_entry'
+    dated_source_evidence(root, entry, rows)
     return records,len(content),sum(len(encoded(row)) for row in rows)
 
 
@@ -149,7 +194,8 @@ def classify(manifest, inventory, budgets, countries):
             item.update(state='NEEDS_VERIFICATION',reason='Live Kafka and committed HDFS coverage not established')
         elif raw[key] or pending[key]:
             item.update(state='NEEDS_VERIFICATION',reason='Same source period exists in raw/Kafka with a different or partial capture')
-        elif any(row[2] is None for row in expected):
+        elif any(row[2] is None for row in expected) and not (
+                key[0] in CHARTIVE_PATHS or (key[0] == 'zing' and entry.get('source_evidence'))):
             item.update(state='NEEDS_VERIFICATION',reason='Legacy projection omits the source metric; verify the original capture')
         else:
             item.update(state='READY_TO_INGEST',reason='Verified archive and no matching period at observed HDFS/Kafka boundary')

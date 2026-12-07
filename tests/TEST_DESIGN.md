@@ -22,8 +22,8 @@ Mã test nằm trong `tests/adversarial/`. Mặc định source là root reposit
 | `crawler/src_*` | Apple, Spotify/Kworb, Zing, YouTube, Trends | HTTP JSON/HTML → chart/playlist/comment/trends records | Schema drift, rate-limit, period metadata, malformed HTML, pagination |
 | `crawler/run_crawler.py` | Entrypoint CronJob và isolation theo nguồn | job/sources/env → sink + exit code | Partial success/strict mode; empty source; lỗi sink |
 | `crawler/simulator.py` | Tạo events giả lập | Catalog + cấu hình → music.events | Phải tách source simulator khỏi web; không phải người nghe thật |
-| `crawler/survey_*.py` | Công cụ thăm dò nguồn, không phải luồng CronJob chính | Nhiều endpoint thử → bằng chứng thăm dò | Inventory đầy đủ nhưng không bao phủ mọi nhánh survey trong chiến dịch |
-| `crawlers/` và `pipeline/` | Hệ local/legacy vẫn có code chạy được; `run_all.py` dùng đường này | base_record/event_time, output JSONL → canonical và province estimates | Khác schema Kafka hiện hành; fallback synthetic; entity false merge; overwrite/order dependence |
+| `scripts/source-surveys/survey_*.py` | Công cụ thăm dò nguồn chạy thủ công | Nhiều endpoint thử → bằng chứng thăm dò | Inventory đầy đủ nhưng không bao phủ mọi nhánh survey trong chiến dịch |
+| `pipeline/` | Phân tích cục bộ và kiểm thử với JSONL do người chạy cung cấp | JSONL → định danh bài chuẩn và ước lượng theo tỉnh | Gộp nhầm thực thể, ghi đè và phụ thuộc thứ tự |
 | `shared/textnorm.py` | Chuẩn hóa/key/phân tỉnh dùng bởi crawler, Spark, API | Unicode/title/artists/comment → key/mentions | Latin-only slug, version distinctions, artist splitting, false-positive địa phương |
 | `shared/provinces.py` | Danh mục tỉnh/alias | Tên/alias → province_code | Giao thoa tên bài và địa danh |
 | `spark/speed_layer.py` | Streaming; main có insight_raw ngoài 5 query cũ | Kafka → HDFS raw, ES raw/realtime/recommendations | Stateful foreachBatch, checkpoint, watermark, raw volume, replay |
@@ -72,7 +72,7 @@ Fault semantics cần cluster: kiểm soát input UUID, checkpoint/offset trư�
 
 ## Coverage, mutation, lặp lại và bằng chứng
 
-Đo statement/branch coverage trên **toàn bộ** sáu nhóm source (serving/crawler/crawlers/pipeline/shared/spark), kể cả file không import, để không làm đẹp mẫu số. Phân biệt hit do dependency double và real integration trong báo cáo.
+Đo statement/branch coverage trên các nhóm source còn trong repo (`serving`, `crawler`, `pipeline`, `shared` và `spark`), kể cả file không import. Ghi rõ phép đo dùng dependency giả lập hay dịch vụ thật.
 
 Mutation giới hạn 5 thay đổi in-memory ở công thức/hướng so sánh; chỉ dùng test baseline đã pass, lưu kết quả từng subprocess. Không sửa source production để tạo mutant. Kết quả không phải mutation score toàn repo.
 

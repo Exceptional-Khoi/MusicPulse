@@ -2,7 +2,7 @@
 # Triển khai toàn bộ hệ thống lên cluster Kubernetes mà kubectl đang trỏ tới (minikube / GKE / AKS...).
 #   ./scripts/deploy.sh               # profile lite (minikube, ~12GB RAM)
 #   PROFILE=full ./scripts/deploy.sh  # profile full (cloud, 3 node x 16GB)
-# Trên Windows chạy bằng Git Bash, hoặc dùng scripts/deploy.ps1.
+# Trên Windows chạy bằng Git Bash, hoặc dùng scripts/run.ps1 deploy.
 set -euo pipefail
 export MSYS_NO_PATHCONV=1            # Git Bash: không tự đổi đường dẫn /opt/... thành C:/...
 cd "$(dirname "$0")/.."
@@ -56,11 +56,10 @@ k rollout status statefulset/hdfs-datanode --timeout=15m
 k rollout status deployment/spark-master --timeout=10m
 k rollout status deployment/spark-worker --timeout=10m
 
-step "Speed layer, batch CronJob, crawler, bộ giả lập, API + dashboard"
-kubectl apply -f k8s/41-speed-layer.yaml -f k8s/42-batch-jobs.yaml -f k8s/50-crawlers.yaml \
-              -f k8s/51-simulator.yaml -f k8s/53-country-charts.yaml -f k8s/60-serving.yaml
+step "Speed layer, crawler, API và dashboard"
+kubectl apply -f k8s/41-speed-layer.yaml -f k8s/50-crawlers.yaml \
+              -f k8s/53-country-charts.yaml -f k8s/60-serving.yaml
 if [ "$PROFILE" = "full" ]; then
-  k scale statefulset/listener-sim --replicas=3
   # Full raw-history insights need room for decoded records and snapshot indexes.
   k set resources deployment/music-api --requests=cpu=100m,memory=256Mi --limits=cpu=500m,memory=1Gi
 fi
