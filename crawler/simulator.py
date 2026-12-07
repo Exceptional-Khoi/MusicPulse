@@ -1,14 +1,6 @@
-"""Bộ giả lập người nghe -> Kafka topic music.events.
+"""Generate synthetic listening events from a Kafka or JSONL track catalog.
 
-VÌ SAO CẦN: không nền tảng nào công khai lịch sử nghe của người dùng khác, nên để demo
-"gợi ý playlist theo thời gian thực" ta sinh sự kiện nghe cho N người dùng ảo.
-Bài hát lấy từ CATALOG THẬT đã crawl (ES index music-tracks, hoặc đọc lại Kafka nếu ES
-chưa có), mức phổ biến lấy từ BXH thật và mức ưa thích theo tỉnh từ batch view thật.
-Chỉ các tham số hành vi (thể loại ưa thích theo vùng, xác suất skip...) là giả định.
-
-Mỗi replica (StatefulSet) sở hữu 1 nhóm người dùng riêng: sim<ordinal>-<i>.
-  python simulator.py                                  # chạy liên tục
-  python simulator.py --backfill-days 7 --backfill-events 150000   # sinh lịch sử quá khứ rồi thoát
+Use only for load testing or synthetic history development.
 """
 import argparse
 import json
@@ -21,16 +13,12 @@ import sys
 import time
 import uuid
 
-import requests
-
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "shared"))
 
 from common import TOPIC_CHARTS, TOPIC_EVENTS, TOPIC_PLAYLISTS, make_sink, now_ms, setup_logging  # noqa: E402
-from provinces import PROVINCES, REGION_GENRE_PRIOR  # noqa: E402
 from textnorm import GENRE_BUCKETS, genre_bucket  # noqa: E402
 
 log = logging.getLogger("simulator")
-ES_URL = os.getenv("ES_URL", "http://localhost:9200")
 
 # Hệ số hoạt động theo giờ trong ngày (giờ VN) - cao điểm 20h-23h
 HOURLY = [0.25, 0.15, 0.1, 0.08, 0.08, 0.15, 0.35, 0.55, 0.65, 0.6, 0.6, 0.7,
@@ -43,7 +31,6 @@ class Catalog:
         self.tracks = {}          # track_key -> dict(title, artists, genre, pop, duration_s)
         self.by_genre = {}        # genre -> [track_key]
         self.by_artist = {}       # artist -> [track_key]
-        self.province_top = {}    # province -> [(track_key, weight)]
         self.loaded_at = 0
 
     def _index(self):
@@ -52,35 +39,6 @@ class Catalog:
             self.by_genre.setdefault(t["genre"], []).append(k)
             if t["artists"]:
                 self.by_artist.setdefault(t["artists"][0], []).append(k)
-
-    def load_from_es(self):
-        r = requests.post(f"{ES_URL}/music-tracks/_search", timeout=15, json={
-            "size": 3000, "sort": [{"national_score": "desc"}],
-            "_source": ["track_key", "title", "artists", "genre", "national_score", "duration_s"]})
-        if r.status_code != 200:
-            return False
-        hits = r.json()["hits"]["hits"]
-        if len(hits) < 20:
-            return False
-        self.tracks = {h["_source"]["track_key"]: dict(
-            title=h["_source"].get("title"), artists=h["_source"].get("artists") or [],
-            genre=h["_source"].get("genre") or "Khác",
-            pop=0.05 + float(h["_source"].get("national_score") or 0),
-            duration_s=h["_source"].get("duration_s") or 210) for h in hits}
-        # mức ưa thích theo tỉnh từ batch view thật (nếu đã có)
-        try:
-            r = requests.post(f"{ES_URL}/music-trending-batch/_search", timeout=15, json={
-                "size": 34 * 30, "query": {"range": {"rank": {"lte": 30}}},
-                "_source": ["province_code", "track_key", "score"]})
-            self.province_top = {}
-            for h in r.json()["hits"]["hits"]:
-                s = h["_source"]
-                if s["track_key"] in self.tracks:
-                    self.province_top.setdefault(s["province_code"], []).append((s["track_key"], float(s["score"])))
-        except Exception:  # noqa: BLE001
-            self.province_top = {}
-        self._index()
-        return True
 
     def load_from_records(self, values):
         """Dựng catalog từ bản ghi crawl thô (chart_entry / playlist_item)."""
@@ -100,12 +58,11 @@ class Catalog:
         self.tracks = {k: dict(title=t["title"], artists=t["artists"], pop=0.05 + t["pop"], duration_s=t["duration_s"],
                                genre=genre_bucket(sorted(t["genres"]), t["title"], t["artists"]))
                        for k, t in best.items()}
-        self.province_top = {}
         self._index()
         return True
 
     def load_from_kafka(self, bootstrap, seconds=20):
-        """Chưa có batch view -> đọc thẳng dữ liệu crawl trong Kafka để dựng catalog."""
+        """Đọc dữ liệu crawl từ Kafka để dựng catalog thử nghiệm."""
         from kafka import KafkaConsumer
 
         consumer = KafkaConsumer(TOPIC_CHARTS, TOPIC_PLAYLISTS, bootstrap_servers=bootstrap.split(","),
@@ -120,17 +77,10 @@ class Catalog:
     def refresh(self, bootstrap, force=False):
         if not force and time.time() - self.loaded_at < 600:
             return
-        ok = False
-        try:
-            ok = self.load_from_es()
-        except Exception as e:  # noqa: BLE001
-            log.info("ES catalog not ready: %s", e)
-        if not ok and bootstrap:
-            ok = self.load_from_kafka(bootstrap)
+        ok = bootstrap and self.load_from_kafka(bootstrap)
         if ok:
             self.loaded_at = time.time()
-            log.info("catalog: %d tracks, %d genres, province views=%d", len(self.tracks), len(self.by_genre),
-                     len(self.province_top))
+            log.info("catalog: %d tracks, %d genres", len(self.tracks), len(self.by_genre))
         elif not self.tracks:
             raise RuntimeError("catalog empty - chạy crawler trước")
 
@@ -139,11 +89,7 @@ class Catalog:
 class User:
     def __init__(self, uid, rng):
         self.id = uid
-        pops = [p["population"] for p in PROVINCES]
-        self.province = rng.choices(PROVINCES, weights=pops)[0]
-        prior = REGION_GENRE_PRIOR[self.province["region"]]
-        # khẩu vị cá nhân = ưu tiên theo vùng x nhiễu log-normal
-        self.taste = {g: prior.get(g, 0.3) * math.exp(rng.gauss(0, 0.6)) for g in GENRE_BUCKETS}
+        self.taste = {g: math.exp(rng.gauss(0, 0.6)) for g in GENRE_BUCKETS}
         self.activity = math.exp(rng.gauss(0, 0.8))
         self.recent = []
         self.fav_artists = []
@@ -161,11 +107,8 @@ def pick_track(user, cat, rng):
         if lt:
             same_artist = cat.by_artist.get(lt["artists"][0], []) if lt["artists"] else []
             pool = same_artist if (same_artist and rng.random() < 0.4) else cat.by_genre.get(lt["genre"])
-    elif r < 0.70:  # nghe theo xu hướng: ưu tiên BXH của tỉnh mình (batch view), không có thì toàn quốc
-        local = cat.province_top.get(user.province["code"])
-        if local:
-            keys, w = zip(*local)
-            return rng.choices(keys, weights=w)[0]
+    elif r < 0.70:
+        pool = list(cat.tracks)
     if not pool:  # nghe theo khẩu vị thể loại
         genres = [g for g in cat.by_genre]
         g = rng.choices(genres, weights=[user.taste.get(x, 0.3) * len(cat.by_genre[x]) ** 0.5 for x in genres])[0]
@@ -181,7 +124,7 @@ def make_events(user, cat, rng, ts_ms, source="simulator"):
     dur_ms = int((t.get("duration_s") or 210) * 1000)
     skip = rng.random() < (0.45 - 0.35 * match)
     listen = int(rng.uniform(3, 28) * 1000) if skip else int(dur_ms * rng.uniform(0.8, 1.0))
-    base = {"user_id": user.id, "province_code": user.province["code"], "track_key": key, "title": t["title"],
+    base = {"user_id": user.id, "track_key": key, "title": t["title"],
             "artists": t["artists"], "genre": t["genre"], "duration_ms": dur_ms, "source": source}
     events = [dict(base, event_id=str(uuid.uuid4()), action="skip" if skip else "play", listen_ms=listen, ts_ms=ts_ms)]
     if not skip and rng.random() < 0.05 + 0.15 * match:

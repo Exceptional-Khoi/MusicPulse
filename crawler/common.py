@@ -6,25 +6,51 @@ Không ghi file trung gian ra đĩa; sink "stdout"/"jsonl" chỉ để debug tr�
 import json
 import logging
 import os
+import re
 import sys
 import time
+import traceback
 from datetime import datetime, timezone
 
 import requests
 from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
 
+from country_markets import configured_country_markets
+
 # Kafka topics (tạo sẵn bởi Job kafka-init-topics)
 TOPIC_CHARTS = os.getenv("TOPIC_CHARTS", "music.charts")
 TOPIC_PLAYLISTS = os.getenv("TOPIC_PLAYLISTS", "music.playlists")
 TOPIC_COMMENTS = os.getenv("TOPIC_COMMENTS", "music.comments")
 TOPIC_EVENTS = os.getenv("TOPIC_EVENTS", "music.events")
-TOPIC_TRENDS = os.getenv("TOPIC_TRENDS", "music.trends")
 
 UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
       "(KHTML, like Gecko) Chrome/128.0 Safari/537.36")
 
 log = logging.getLogger("music")
+
+
+class _CredentialFilter(logging.Filter):
+    """Redact the record itself so every attached handler sees safe diagnostics."""
+
+    def filter(self, record):
+        def redact(text):
+            text = str(text)
+            for name, value in os.environ.items():
+                if value and name.upper().endswith(('API_KEY', 'ACCESS_TOKEN', 'REFRESH_TOKEN', 'CLIENT_SECRET', 'PASSWORD')):
+                    text = text.replace(value, '[REDACTED]')
+            text = re.sub(r'(?i)([?&](?:key|api_key|apikey|access_token|refresh_token|token|sig|signature|client_secret|password)=)[^&#\s]+',
+                          r'\1[REDACTED]', text)
+            return re.sub(r'(?i)(authorization\s*[:=]\s*)[^\r\n]+', r'\1[REDACTED]', text)
+        record.msg, record.args = redact(record.getMessage()), ()
+        if record.exc_info:
+            record.exc_text = redact(''.join(traceback.format_exception(*record.exc_info)))
+            record.exc_info = None
+        elif record.exc_text:
+            record.exc_text = redact(record.exc_text)
+        if record.stack_info:
+            record.stack_info = redact(record.stack_info)
+        return True
 
 
 def setup_logging():
@@ -36,6 +62,9 @@ def setup_logging():
             reconfigure(encoding="utf-8", errors="backslashreplace")
     logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"),
                         format="%(asctime)s %(levelname)s %(name)s: %(message)s", stream=sys.stdout)
+    for handler in logging.getLogger().handlers:
+        if not any(isinstance(filter_, _CredentialFilter) for filter_ in handler.filters):
+            handler.addFilter(_CredentialFilter())
 
 
 def http_session():
@@ -74,7 +103,7 @@ class KafkaSink:
             compression_type="gzip",
             max_in_flight_requests_per_connection=1,
             key_serializer=lambda k: k.encode("utf-8") if k is not None else None,
-            value_serializer=lambda v: json.dumps(v, ensure_ascii=False).encode("utf-8"),
+            value_serializer=lambda v: json.dumps(v, ensure_ascii=False, allow_nan=False).encode("utf-8"),
         )
         self.count = 0
         self.errors = 0
@@ -121,10 +150,13 @@ class JsonlSink:
         self.errors = 0
 
     def send(self, topic, key, value):
+        if not isinstance(topic, str) or topic in ('.', '..') or not re.fullmatch(r'[A-Za-z0-9._-]{1,249}', topic):
+            raise ValueError('Invalid topic filename')
+        line = json.dumps({"topic": topic, "key": key, "value": value}, ensure_ascii=False, allow_nan=False) + '\n'
         f = self.files.get(topic)
         if f is None:
             f = self.files[topic] = open(os.path.join(self.dir, topic + ".jsonl"), "a", encoding="utf-8")
-        f.write(json.dumps({"topic": topic, "key": key, "value": value}, ensure_ascii=False) + "\n")
+        f.write(line)
         self.count += 1
 
     def close(self):
@@ -155,6 +187,8 @@ def track_fields(title, artists, source, platform_id=None, url=None, thumbnail=N
     """Các trường mô tả bài hát, dùng chung cho mọi topic."""
     tn = _textnorm()
     arts = tn.split_artists(artists)
+    if not isinstance(title, str) or not title.strip() or not arts:
+        raise ValueError('Track requires a nonblank title and artist')
     return {
         "track_key": tn.track_key(title, arts),
         "title": tn.clean_title(title),
@@ -205,3 +239,28 @@ def playlist_item(playlist_id, playlist_name, genre_hint, crawled_ms, position, 
     if genre_hint and genre_hint not in rec["genres"]:
         rec["genres"] = rec["genres"] + [genre_hint]
     return rec
+
+
+def crawl_markets(session, crawled_ms, fetch_chart):
+    failed = []
+    # Stop a globally blocked provider; unsupported individual countries are skipped.
+    blocked = 0
+    for country in configured_country_markets():
+        count = 0
+        interrupted = False
+        try:
+            for _, _, record in fetch_chart(session, crawled_ms, country):
+                count += 1
+                yield 'music.country-charts', record.get('platform_id') or record['track_key'], record
+            if count:blocked = 0
+        except Exception as exc:
+            interrupted = True
+            logging.getLogger(__name__).warning('%s %s: %s', fetch_chart.__name__, country, exc)
+            status = getattr(getattr(exc, 'response', None), 'status_code', None)
+            blocked = blocked + 1 if isinstance(exc, (requests.Timeout, requests.ConnectionError)) or status in (401,403,429,500,502,503) else 0
+        if interrupted or not count:
+            failed.append(country)
+        if blocked >= int(os.getenv('COUNTRY_FAILURE_LIMIT', '3')):
+            raise RuntimeError('Country provider blocked/unreachable; other providers will continue')
+    if failed:
+        raise RuntimeError('Country charts unavailable: ' + ','.join(failed))

@@ -1,19 +1,13 @@
 """Chuẩn hoá văn bản dùng chung cho crawler, Spark job và API.
 
 - track_key(): khoá định danh 1 bài hát xuyên nền tảng (entity resolution đơn giản)
-- match_provinces(): tìm các tỉnh được nhắc tới trong bình luận
 - genre_bucket(): gom thể loại của nhiều nền tảng về ~10 nhóm chung
 
 Chỉ dùng thư viện chuẩn để chạy được trong Spark executor mà không cần cài thêm.
 """
 import re
+import hashlib
 import unicodedata
-
-try:  # chạy trong package (tests) hoặc file phẳng (ConfigMap trong k8s)
-    from .provinces import PROVINCES, AMBIGUOUS_WITHOUT_DIACRITICS
-except ImportError:  # pragma: no cover
-    from provinces import PROVINCES, AMBIGUOUS_WITHOUT_DIACRITICS
-
 
 # ----------------------------------------------------------------- cơ bản
 def strip_accents(s):
@@ -55,11 +49,11 @@ _ARTIST_SPLIT = re.compile(r"\s*(?:,|&|;|/|×|\+|\bx\b|\bft\.?(?=\s)|\bfeat\.?(?
 
 def clean_title(title):
     """Bỏ phần '(feat. ...)', '(Official MV)', '| Lyrics'... khỏi tên bài."""
-    t = (title or "").strip()
+    t = unicodedata.normalize("NFC", title or "").strip()
     t = _BRACKET_NOISE.sub(" ", t)
     t = _FEAT_TAIL.sub("", t)
     t = _PIPE_TAIL.sub("", t)
-    return re.sub(r"\s+", " ", t).strip() or (title or "").strip()
+    return re.sub(r"\s+", " ", t).strip() or unicodedata.normalize("NFC", title or "").strip()
 
 
 def split_artists(artists):
@@ -70,9 +64,9 @@ def split_artists(artists):
         out = []
         for a in artists:
             out.extend(split_artists(a))
-        return out
-    parts = _ARTIST_SPLIT.split(str(artists).replace("\xa0", " "))
-    return [p.strip() for p in parts if p and p.strip()]
+        return list(dict.fromkeys(out))
+    parts = _ARTIST_SPLIT.split(unicodedata.normalize("NFC", str(artists)).replace("\xa0", " "))
+    return list(dict.fromkeys(p.strip() for p in parts if p and p.strip()))
 
 
 _VIDEO_NOISE = re.compile(r"\b(official|music video|mv|m/v|lyric|lyrics|audio|visuali[sz]ed?r?|album|track no|chapter|"
@@ -137,7 +131,15 @@ def track_key(title, artists):
     """Khoá bài hát: '<tên bài>__<nghệ sĩ chính>' dạng slug, ví dụ 'tim-em__hngle'."""
     arts = split_artists(artists)
     primary = arts[0] if arts else "unknown"
-    return f"{slug(clean_title(title)) or 'unknown'}__{slug(primary) or 'unknown'}"
+    def identity_slug(value):
+        normalized = unicodedata.normalize('NFC', strip_accents(value)).casefold()
+        base = slug(value)
+        if any(ord(c) > 127 and c.isalnum() for c in normalized):
+            # Keep existing Latin keys stable; preserve non-Latin identity with a hash.
+            digest = hashlib.sha256(normalized.encode('utf-8')).hexdigest()[:16]
+            return (base or 'unicode') + '-' + digest
+        return base or 'unknown'
+    return f"{identity_slug(clean_title(title))}__{identity_slug(primary)}"
 
 
 def parse_count(s):
@@ -203,109 +205,3 @@ def genre_hint_from_playlist(name):
     t = re.sub(r"(?i)\s*(hay nhất|việt nam hay nhất)$", "", t)
     t = re.sub(r"(?i)^bài hát\s+", "", t)
     return t.strip()
-
-
-# ----------------------------------------------------------------- tỉnh thành
-_TONE_FIX = {"oà": "òa", "oá": "óa", "oả": "ỏa", "oã": "õa", "oạ": "ọa", "uỳ": "ùy", "uý": "úy", "uỷ": "ủy", "uỹ": "ũy", "uỵ": "ụy"}
-
-
-def _fix_tone(s):
-    # 'thanh hoá' và 'thanh hóa' cùng nghĩa -> đưa về 1 kiểu bỏ dấu thanh
-    for a, b in _TONE_FIX.items():
-        s = s.replace(a, b)
-    return s
-
-
-def _light(s):
-    """Chữ thường NFC, giữ dấu, thay dấu câu bằng khoảng trắng."""
-    s = _fix_tone(unicodedata.normalize("NFC", (s or "").lower()))
-    return re.sub(r"\s+", " ", re.sub(r"[^\w]+", " ", s)).strip()
-
-
-def _build_patterns():
-    accented, plain = [], []
-    for p in PROVINCES:
-        for alias in p["aliases"]:
-            a = _light(alias)
-            # dùng cho bình luận CÓ dấu: so khớp nguyên văn (giữ dấu) -> 'lòng an' != 'long an'
-            accented.append((re.compile(r"(?<!\w)" + re.escape(a) + r"(?!\w)"), p["code"]))
-            # dùng cho bình luận KHÔNG dấu: so trên văn bản bỏ dấu, loại alias dễ nhầm
-            stripped = norm_text(a)
-            if stripped not in AMBIGUOUS_WITHOUT_DIACRITICS:
-                plain.append((re.compile(r"(?<![0-9a-z])" + re.escape(stripped) + r"(?![0-9a-z])"), p["code"]))
-    return accented, plain
-
-
-_ACCENTED, _PLAIN = _build_patterns()
-
-
-def _iter_matches(text):
-    """(mã tỉnh, vị trí bắt đầu, vị trí kết thúc, văn bản đã chuẩn hoá) cho mọi lần nhắc tỉnh."""
-    if not text:
-        return
-    light = _light(text)
-    if has_diacritics(light):
-        patterns, target = _ACCENTED, light
-    else:
-        patterns, target = _PLAIN, norm_text(light)
-    for rx, code in patterns:
-        for m in rx.finditer(target):
-            yield code, m.start(), m.end(), target
-
-
-def match_provinces(text):
-    """Trả về list mã tỉnh (không trùng) được nhắc trong bình luận.
-
-    - Bình luận có dấu: khớp nguyên văn có dấu (tránh 'nghe an yên' -> Nghệ An, 'lòng an' -> Long An)
-    - Bình luận không dấu: khớp dạng bỏ dấu, trừ các alias dễ nhầm (AMBIGUOUS_WITHOUT_DIACRITICS)
-    """
-    found = []
-    for code, _, _, _ in _iter_matches(text):
-        if code not in found:
-            found.append(code)
-    return found
-
-
-# Dấu hiệu người viết đang nói MÌNH ở đâu (so trên văn bản bỏ dấu, ngay trước tên tỉnh):
-#   "quê/người/dân/gái/trai X", "đến từ/gửi từ X"            -> nói về gốc gác
-#   "(ai|mình|tôi|tui|em|tớ|mk|t|tao|bọn mình...) (đang)? (ở|tại|từ|sống ở...) X"  -> ngôi thứ nhất (+ "ai" điểm danh)
-# KHÔNG tính "ở X" trơn: "bạn này hát ở Hà Tĩnh", "giống hồ đá ở Đồng Nai", "anh ở Thanh Hóa à" (hỏi người khác)
-_SELF_BEFORE = re.compile(
-    r"(?:^|\s)(?:que|que huong|nguoi|dan|gai|trai|den tu|gui tu|"
-    r"(?:ai|minh|toi|tui|em|to|mk|t|tao|bon minh|chung minh|nha minh|nha em)"
-    r"(?: dang| hien| cung| van)?(?: (?:o|tai|tu|song o|song tai|lam o|hoc o|den tu|gui tu))?)$")
-_QUE_NEAR = re.compile(r"(?:^|\s)que(?: huong)?(?:\s+\S+){0,3}$")      # "quê mình Càng Long Trà Vinh"
-# Dấu hiệu ngay SAU tên tỉnh: "Nghệ An điểm danh", "Cần Thơ đâu rồi", "Huế có ai không", "Sài Gòn nè", "có An Giang luôn"
-_SELF_AFTER = re.compile(r"^(?:diem danh|dau|ne|nhe|day|co ai|que toi|que minh|que em|que tui|la que|cua toi|cua minh|"
-                         r"minh day|here)(?:\s|$)|^(?:luon|nua)\s*$")
-# Bình luận kiểu credit / lời bài hát: tên tỉnh thường là nơi quay MV hoặc nằm trong lời, không phải người nghe
-_CREDIT = re.compile(r"\b(credit|credits|director|producer|executive|production|stylist|makeup|make up|choreograph\w*|"
-                     r"dao dien|san xuat|bien dao|phoi khi|hoa am|quay tai|location|mixing|mastering|composer|"
-                     r"sang tac|art director|dop)\b")
-MENTION_WEIGHT = {"self": 1.0, "mention": 0.3}
-
-
-def is_credit_or_lyrics(text):
-    t = text or ""
-    return t.count("\n") >= 4 or bool(_CREDIT.search(norm_text(t)))
-
-
-def find_province_mentions(text, title=""):
-    """Nhận diện tỉnh trong bình luận kèm loại:
-      'self'    : người viết tự nhận mình ở/đến từ tỉnh đó ("ai ở Nghệ An điểm danh") -> trọng số 1.0
-      'mention' : chỉ nhắc tên ("Hà Nội mùa thu đẹp quá")                                 -> trọng số 0.3
-    Bỏ qua: bình luận dạng credit/lời bài hát; tỉnh có trong chính tên bài (bài hát VỀ tỉnh đó).
-    Trả về list (mã tỉnh, loại)."""
-    if not text or is_credit_or_lyrics(text):
-        return []
-    in_title = set(match_provinces(title)) if title else set()
-    kinds = {}
-    for code, start, end, target in _iter_matches(text):
-        if code in in_title:
-            continue
-        before = norm_text(target[max(0, start - 30):start])
-        after = norm_text(target[end:end + 30])
-        kind = "self" if (_SELF_BEFORE.search(before) or _QUE_NEAR.search(before) or _SELF_AFTER.search(after)) else "mention"
-        if kinds.get(code) != "self":
-            kinds[code] = kind
-    return list(kinds.items())

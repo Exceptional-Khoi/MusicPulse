@@ -18,7 +18,7 @@ import logging
 import os
 import re
 import time
-from datetime import datetime, timezone
+from datetime import datetime
 
 import requests
 
@@ -232,6 +232,7 @@ def crawl_charts(session, crawled_ms):
 def _api_comments(session, key, video_id, max_n, since_ms):
     params = dict(part="snippet", videoId=video_id, maxResults=100, order="time", textFormat="plainText", key=key)
     got = 0
+    seen_ids, seen_pages = set(), set()
     while got < max_n:
         r = session.get("https://www.googleapis.com/youtube/v3/commentThreads", params=params, timeout=25)
         if r.status_code in (403, 404):  # tắt bình luận / hết quota
@@ -240,6 +241,9 @@ def _api_comments(session, key, video_id, max_n, since_ms):
         r.raise_for_status()
         data = r.json()
         for it in data.get("items", []):
+            if not it.get('id') or it['id'] in seen_ids:
+                continue
+            seen_ids.add(it['id'])
             sn = it["snippet"]["topLevelComment"]["snippet"]
             pub = int(datetime.fromisoformat(sn["publishedAt"].replace("Z", "+00:00")).timestamp() * 1000)
             if since_ms and pub < since_ms:
@@ -250,8 +254,9 @@ def _api_comments(session, key, video_id, max_n, since_ms):
             got += 1
             if got >= max_n:
                 return
-        if not data.get("nextPageToken"):
+        if not data.get("nextPageToken") or data['nextPageToken'] in seen_pages:
             return
+        seen_pages.add(data['nextPageToken'])
         params["pageToken"] = data["nextPageToken"]
 
 
@@ -351,6 +356,7 @@ def crawl_comments(session, crawled_ms, shard_index=0, shard_count=1, since_hour
     log.info("comments: shard %d/%d -> %d/%d videos, mode=%s, since=%s", shard_index, shard_count, len(mine),
              len(cands), "api" if key else "scrape", iso(since_ms) if since_ms else "all")
 
+    emitted, visited = set(), set()
     for vid, tr in mine:
         if not vid:
             try:
@@ -359,6 +365,9 @@ def crawl_comments(session, crawled_ms, shard_index=0, shard_count=1, since_hour
                 log.warning("search %s failed: %s", tr["track_key"], e)
             if not vid:
                 continue
+        if vid in visited:
+            continue
+        visited.add(vid)
         n = 0
         if key:
             sources = [("recent", lambda: _api_comments(session, key, vid, recent_n, since_ms))]
@@ -371,8 +380,9 @@ def crawl_comments(session, crawled_ms, shard_index=0, shard_count=1, since_hour
                 got = 0
                 try:
                     for c in make():
-                        if not c["comment_id"] or not c["text"].strip():
+                        if not c["comment_id"] or not c["text"].strip() or c["comment_id"] in emitted:
                             continue
+                        emitted.add(c["comment_id"])
                         rec = {"record_type": "comment", "source": "youtube", "video_id": vid, "crawled_ms": crawled_ms,
                                "track_key": tr["track_key"], "title": tr["title"], "artists": tr["artists"],
                                "comment_sort": label, **c}
@@ -386,37 +396,3 @@ def crawl_comments(session, crawled_ms, shard_index=0, shard_count=1, since_hour
                 time.sleep(3)
         log.info("video %s (%s): %d comments", vid, tr["title"], n)
         time.sleep(0.5)
-
-
-# ------------------------------------------------------------------ geo search (tuỳ chọn)
-def crawl_geo(session, crawled_ms):
-    from provinces import PROVINCES
-
-    key = os.getenv("YOUTUBE_API_KEY", "").strip()
-    if not key:
-        log.warning("YOUTUBE_API_KEY chưa đặt -> bỏ qua geo search")
-        return
-    after = datetime.fromtimestamp(crawled_ms / 1000 - 30 * 86400, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    for p in PROVINCES:
-        params = dict(part="snippet", type="video", videoCategoryId="10", location=f"{p['lat']},{p['lon']}",
-                      locationRadius=os.getenv("YT_GEO_RADIUS", "60km"), order="viewCount", publishedAfter=after,
-                      maxResults=25, regionCode="VN", key=key)
-        r = session.get("https://www.googleapis.com/youtube/v3/search", params=params, timeout=25)
-        if r.status_code != 200:
-            log.warning("geo %s: HTTP %s %s", p["code"], r.status_code, r.text[:150])
-            if r.status_code == 403:
-                return  # hết quota
-            continue
-        items = r.json().get("items", [])
-        for rank, it in enumerate(items, start=1):
-            sn = it["snippet"]
-            title, artist = sn.get("title", ""), sn.get("channelTitle", "")
-            if " - " in title:  # quy ước "Nghệ sĩ - Tên bài"
-                artist, title = [s.strip() for s in title.split(" - ", 1)]
-            vid = it["id"]["videoId"]
-            tr = track_fields(title, artist, "youtube", platform_id=vid, url=f"https://www.youtube.com/watch?v={vid}",
-                              thumbnail=((sn.get("thumbnails") or {}).get("high") or {}).get("url"))
-            yield TOPIC_CHARTS, tr["track_key"], chart_entry("youtube_geo_search", crawled_ms, rank, len(items), tr,
-                                                             scope=p["code"], granularity_min=720)
-        log.info("geo %s: %d videos", p["code"], len(items))
-        time.sleep(0.2)

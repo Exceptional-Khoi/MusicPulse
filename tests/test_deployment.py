@@ -15,23 +15,6 @@ def test_manifests_parse_and_configmap_files_fit():
         assert sum(p.stat().st_size for p in (ROOT / folder).iterdir() if p.is_file()) < 900000
 
 
-def test_crawler_configmap_contains_runtime_code_not_source_surveys():
-    script = (ROOT / 'scripts/update-code.sh').read_text(encoding='utf-8')
-    runtime_files = {
-        'common.py',
-        'requirements.txt',
-        'run_crawler.py',
-        'simulator.py',
-        *(path.name for path in (ROOT / 'crawler').glob('src_*.py')),
-    }
-
-    assert 'cm crawler-code --from-file=crawler/' not in script
-    for filename in runtime_files:
-        assert f'--from-file=crawler/{filename}' in script
-    for path in (ROOT / 'research' / 'source-surveys').glob('survey_*'):
-        assert f'--from-file=crawler/{path.name}' not in script
-
-
 def test_cloud_uses_pipeline_and_country_job():
     docs=list(yaml.safe_load_all((ROOT/'k8s/60-serving.yaml').read_text(encoding='utf-8')))
     deployment=next(d for d in docs if d['kind']=='Deployment')
@@ -57,9 +40,9 @@ def test_pipeline_api_paginates_and_releases_scroll(monkeypatch):
         return httpx.Response(200,json={'_scroll_id':'s','hits':{'hits':[]}})
     monkeypatch.setenv('INSIGHT_BACKEND','elasticsearch')
     monkeypatch.setattr(api,'es',httpx.AsyncClient(transport=httpx.MockTransport(handle),base_url='http://es'))
-    response=TestClient(api.app).get('/api/insights/feedback?as_of=2026-11-05&days=30')
+    response=TestClient(api.app).get('/api/insights/lifecycle?as_of=2026-11-05&days=30')
     assert response.status_code==200
-    assert response.json()['items'][0]['play']==1
+    assert response.json()['input_records']==1
     assert ('DELETE','/_search/scroll') in calls
 
 
@@ -68,4 +51,4 @@ def test_pipeline_failure_never_falls_back_to_archive(monkeypatch):
     from fastapi.testclient import TestClient
     monkeypatch.setenv('INSIGHT_BACKEND','elasticsearch')
     monkeypatch.setattr(api,'es',httpx.AsyncClient(transport=httpx.MockTransport(lambda r:httpx.Response(503)),base_url='http://es'))
-    assert TestClient(api.app).get('/api/insights/feedback').status_code==503
+    assert TestClient(api.app).get('/api/insights/lifecycle').status_code==503

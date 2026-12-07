@@ -2,8 +2,6 @@
 #   crawl-charts    : 30 phút/lần - BXH Zing MP3, Spotify, Apple Music, YouTube
 #   crawl-playlists : 6 giờ/lần   - playlist theo thể loại (thể loại + dữ liệu đồng xuất hiện)
 #   crawl-comments  : mỗi giờ     - bình luận YouTube, 3 pod song song (Indexed Job, mỗi pod 1 shard video)
-#   crawl-trends    : hằng ngày   - Google Trends theo tỉnh cho 40 bài hot (chạy chậm ~15 phút để tránh bị chặn 429)
-#   crawl-geo       : hằng ngày   - (cần YOUTUBE_API_KEY) video có geotag gần tỉnh, không phải vị trí người nghe; mặc định tạm dừng
 apiVersion: batch/v1
 kind: CronJob
 metadata:
@@ -112,80 +110,6 @@ spec:
               resources:
                 requests: { cpu: 100m, memory: 160Mi }
                 limits: { memory: 512Mi }
-              volumeMounts:
-                - { name: code, mountPath: /app }
-          volumes:
-            - name: code
-              configMap: { name: crawler-code }
----
-apiVersion: batch/v1
-kind: CronJob
-metadata:
-  name: crawl-trends
-  namespace: music
-spec:
-  schedule: "0 4 * * *"
-  timeZone: "Asia/Ho_Chi_Minh"
-  concurrencyPolicy: Forbid
-  successfulJobsHistoryLimit: 2
-  failedJobsHistoryLimit: 3
-  jobTemplate:
-    spec:
-      backoffLimit: 1
-      activeDeadlineSeconds: 5400
-      template:
-        metadata:
-          labels: { app: crawler, job: trends }
-        spec:
-          restartPolicy: Never
-          containers:
-            - name: crawler
-              image: python:3.12-slim
-              command: ["sh", "-c", "pip install -q --no-cache-dir -r /app/requirements.txt && exec python /app/run_crawler.py --job trends"]
-              envFrom:
-                - configMapRef: { name: music-env }
-                - secretRef: { name: music-secrets, optional: true }
-              env:
-                - { name: TRENDS_TOP_N, value: "40" }         # 40 bài -> 10 nhóm so sánh
-                - { name: TRENDS_SLEEP_SEC, value: "45" }     # nghỉ giữa các nhóm
-                - { name: TRENDS_TIMEFRAME, value: "now 7-d" }
-                - { name: TRENDS_PROPERTY, value: "youtube" }
-              resources:
-                requests: { cpu: 50m, memory: 128Mi }
-                limits: { memory: 384Mi }
-              volumeMounts:
-                - { name: code, mountPath: /app }
-          volumes:
-            - name: code
-              configMap: { name: crawler-code }
----
-apiVersion: batch/v1
-kind: CronJob
-metadata:
-  name: crawl-geo
-  namespace: music
-spec:
-  schedule: "0 3 * * *"
-  suspend: true                   # bật khi đã có YOUTUBE_API_KEY: kubectl -n music patch cronjob crawl-geo -p '{"spec":{"suspend":false}}'
-  concurrencyPolicy: Forbid
-  jobTemplate:
-    spec:
-      backoffLimit: 1
-      template:
-        metadata:
-          labels: { app: crawler, job: geo }
-        spec:
-          restartPolicy: Never
-          containers:
-            - name: crawler
-              image: python:3.12-slim
-              command: ["sh", "-c", "pip install -q --no-cache-dir -r /app/requirements.txt && exec python /app/run_crawler.py --job geo"]
-              envFrom:
-                - configMapRef: { name: music-env }
-                - secretRef: { name: music-secrets, optional: true }
-              resources:
-                requests: { cpu: 50m, memory: 128Mi }
-                limits: { memory: 256Mi }
               volumeMounts:
                 - { name: code, mountPath: /app }
           volumes:

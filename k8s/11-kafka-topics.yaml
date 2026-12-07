@@ -31,7 +31,7 @@ spec:
               create music.playlists 3 2592000000
               create music.comments  6 1209600000   # 14 ngày
               create music.events    6  604800000   # 7 ngày; tăng partition khi cần nhiều consumer song song hơn
-              create music.trends    3 7776000000   # 90 ngày, Google Trends theo tỉnh (1 lần/ngày)
+              create music.trends    3 7776000000   # Tương thích với subscription của checkpoint raw ingest.
               $K --bootstrap-server $BS --describe --topic music.events
           resources:
             requests: { cpu: 50m, memory: 256Mi }

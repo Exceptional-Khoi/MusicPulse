@@ -2,7 +2,7 @@
 # Triển khai toàn bộ hệ thống lên cluster Kubernetes mà kubectl đang trỏ tới (minikube / GKE / AKS...).
 #   ./scripts/deploy.sh               # profile lite (minikube, ~12GB RAM)
 #   PROFILE=full ./scripts/deploy.sh  # profile full (cloud, 3 node x 16GB)
-# Trên Windows chạy bằng Git Bash, hoặc dùng scripts/deploy.ps1.
+# Trên Windows chạy bằng Git Bash, hoặc dùng scripts/run.ps1 deploy.
 set -euo pipefail
 export MSYS_NO_PATHCONV=1            # Git Bash: không tự đổi đường dẫn /opt/... thành C:/...
 cd "$(dirname "$0")/.."
@@ -26,12 +26,17 @@ step "Kafka (3 broker KRaft), HDFS, Elasticsearch"
 kubectl apply -f k8s/10-kafka.yaml -f k8s/20-hdfs.yaml
 if [ "$PROFILE" = "full" ]; then
   kubectl apply -f k8s/profiles/full/30-elasticsearch.yaml
-  k patch configmap music-env --type merge -p '{"data":{"SPEED_CORES_MAX":"4","BATCH_CORES_MAX":"4","EXECUTOR_MEMORY":"1g","HDFS_REPLICATION":"3","ES_REPLICAS":"1"}}'
+  # Standalone accounts for executor heap, not Python/native/RocksDB memory.
+  # Keep one Python-capable executor per worker: two co-located executors can
+  # exceed the physical limit even when their combined JVM heaps fit.
+  k patch configmap music-env --type merge -p '{"data":{"SPEED_CORES_MAX":"2","BATCH_CORES_MAX":"1","EXECUTOR_MEMORY":"512m","ROCKSDB_MEMORY_MB":"64","HDFS_REPLICATION":"3","ES_REPLICAS":"1"}}'
 else
   kubectl apply -f k8s/30-elasticsearch.yaml
 fi
 k rollout status statefulset/kafka --timeout=15m
 k rollout status statefulset/hdfs-namenode --timeout=15m
+kubectl apply -f k8s/21-hdfs-checkpoint.yaml
+k rollout status deployment/hdfs-checkpoint --timeout=10m
 k rollout status statefulset/elasticsearch --timeout=15m
 
 step "Tạo Kafka topic + ES index template"
@@ -43,19 +48,20 @@ step "Spark cluster (master + worker)"
 kubectl apply -f k8s/40-spark-cluster.yaml
 if [ "$PROFILE" = "full" ]; then
   k scale statefulset/hdfs-datanode --replicas=3
-  k set env deployment/spark-worker WORKER_MEMORY=3g WORKER_CORES=3   # 3 worker x 3 core = 9 >= speed 4 + batch 4
-  k set resources deployment/spark-worker --requests=cpu=1,memory=3Gi --limits=memory=4Gi
+  k set env deployment/spark-worker WORKER_MEMORY=1g WORKER_CORES=1
+  k set resources deployment/spark-worker --requests=cpu=500m,memory=2Gi --limits=memory=3Gi
   k scale deployment/spark-worker --replicas=3
 fi
 k rollout status statefulset/hdfs-datanode --timeout=15m
 k rollout status deployment/spark-master --timeout=10m
 k rollout status deployment/spark-worker --timeout=10m
 
-step "Speed layer, batch CronJob, crawler, bộ giả lập, API + dashboard"
-kubectl apply -f k8s/41-speed-layer.yaml -f k8s/42-batch-jobs.yaml -f k8s/50-crawlers.yaml \
-              -f k8s/51-simulator.yaml -f k8s/53-country-charts.yaml -f k8s/60-serving.yaml
+step "Speed layer, crawler, API và dashboard"
+kubectl apply -f k8s/41-speed-layer.yaml -f k8s/50-crawlers.yaml \
+              -f k8s/53-country-charts.yaml -f k8s/60-serving.yaml
 if [ "$PROFILE" = "full" ]; then
-  k scale statefulset/listener-sim --replicas=3
+  # Full raw-history insights need room for decoded records and snapshot indexes.
+  k set resources deployment/music-api --requests=cpu=100m,memory=256Mi --limits=cpu=500m,memory=1Gi
 fi
 k rollout status deployment/music-api --timeout=10m
 k rollout status deployment/speed-layer --timeout=15m

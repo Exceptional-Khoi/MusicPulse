@@ -115,3 +115,51 @@ def test_comment_candidates_respect_total_limit(monkeypatch):
     monkeypatch.setattr(src_youtube, "search_video", no_result)
     assert list(src_youtube.crawl_comments(object(), 1_000)) == []
     assert len(searched) == 2
+
+
+def test_kworb_strips_html_tags_in_counts_and_movement():
+    html_doc = (
+        '<span class="pagetitle">2026/10/01</span><tbody><tr>'
+        '<td><span>1</span></td><td><span>+2</span></td><td></td>'
+        '<td><a href="../artist/a.html">Artist</a> - <a href="../track/trk1.html">Song &amp; One</a></td>'
+        '<td></td><td></td><td><span data-value="999">1,234</span></td>'
+        '</tr></tbody>'
+    )
+
+    class Response:
+        text = html_doc
+
+        def raise_for_status(self):
+            pass
+
+    class Session:
+        def get(self, *args, **kwargs):
+            return Response()
+
+    rows = [r for _, _, r in src_spotify.crawl_kworb_daily(Session(), 1000, "vn")]
+    assert len(rows) == 1
+    assert rows[0]["previous_rank"] == 3
+    assert rows[0]["metric_value"] == 1234.0
+
+
+def test_youtube_comments_deduplicates_videos_and_comment_ids(monkeypatch):
+    monkeypatch.delenv("YOUTUBE_API_KEY", raising=False)
+    monkeypatch.setenv("YT_COMMENT_VIDEOS", "5")
+    monkeypatch.setenv("YT_COMMENT_ZING_EXTRA", "true")
+    tr = {"track_key": "song__artist", "title": "Song", "artists": ["Artist"]}
+    monkeypatch.setattr(src_youtube, "chart_videos", lambda _: [("youtube_top_tracks_vn", "vid-1", tr, "100", {"currentPosition": 1})])
+    monkeypatch.setattr(src_youtube, "_zing_candidates", lambda _: [{"track_key": "song-dup__artist", "title": "Song", "artists": ["Artist"]}])
+    monkeypatch.setattr(src_youtube, "search_video", lambda *_: "vid-1")
+    monkeypatch.setattr(src_youtube.time, "sleep", lambda *_: None)
+
+    scrape_calls = []
+
+    def fake_scrape(vid, max_n, since_ms, sort="recent"):
+        scrape_calls.append((vid, sort))
+        yield {"comment_id": "c-1", "text": "hello", "like_count": 1, "published_ms": 1000, "is_reply": False, "author_hash": "h1"}
+        yield {"comment_id": "c-2" if sort == "recent" else "c-1", "text": "world", "like_count": 0, "published_ms": 2000, "is_reply": False, "author_hash": "h2"}
+
+    monkeypatch.setattr(src_youtube, "_scrape_comments", fake_scrape)
+    recs = [r for _, _, r in src_youtube.crawl_comments(object(), 1_000_000)]
+    assert scrape_calls == [("vid-1", "popular"), ("vid-1", "recent")]
+    assert [r["comment_id"] for r in recs] == ["c-1", "c-2"]
